@@ -267,14 +267,19 @@ function makeSession(alias, port, baud, spoolDir) {
   child.on('error', (error) => { session.status = 'error'; session.error = String(error.message) })
   child.on('close', (code) => {
     if (session.status !== 'error') session.status = code === 0 ? 'closed' : 'error'
-    const reason = session.error || `serial process exited (${code})`
-    session.error = reason
-    // Nobody can match a line once the reader is gone; resolve pending waits
-    // instead of leaving them to burn their full timeout.
-    for (const waiter of session.waiters) waiter.settle({ matched: false, line: { t: 0, text: '' } })
+    settleWaiters(session, session.error || `serial process exited (${code})`)
   })
 
   return session
+}
+
+/**
+ * A reader that exited can never match another line, so pending waits are
+ * resolved now instead of burning their full timeout.
+ */
+function settleWaiters(session, reason) {
+  session.error = reason
+  for (const waiter of session.waiters) waiter.settle({ matched: false, line: { t: 0, text: '' } })
 }
 
 function sendFile(spoolDir, bytes) {
@@ -1334,4 +1339,7 @@ export function apply(ctx) {
 
 
 /** Exported for the unit tests only; the runtime surface is the Cordis plugin above. */
-export const internals = { parseBenchYml, deviceType, recipeMatches, modbusCrc, decodeModbus, listPorts }
+export const internals = {
+  parseBenchYml, deviceType, recipeMatches, modbusCrc, decodeModbus, listPorts,
+  queueBytes, settleWaiters, waitFor,
+}
