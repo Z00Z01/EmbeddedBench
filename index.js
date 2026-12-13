@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Embedded Bench (host half).
  *
  * Gives the agent eyes and hands on the bench:
@@ -9,13 +9,16 @@
  *  - bench_serial_send   write text/bytes to the attached port
  *  - bench_serial_close  detach
  *
+ * Also serves a small operator page at /bench/ plus a JSON API under
+ * /bench/api/ so a human can watch and drive the same sessions.
+ *
  * Serial I/O is delegated to a PowerShell child that owns the
  * System.IO.Ports.SerialPort handle; the plugin never imports a native
  * module. Outbound bytes travel through a spool directory the child polls,
  * so sending does not need a second (exclusive) handle on the port.
  */
 import { spawn } from 'node:child_process'
-import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -175,6 +178,15 @@ function sendFile(spoolDir, bytes) {
   // rename is atomic on the same volume; the child only sees complete files
   renameSync(tmp, full)
   return full
+}
+
+/** Queue one write through the existing port handle; shared by the tool and the HTTP API. */
+function queueWrite(session, text, appendNewline = true) {
+  const payload = String(text ?? '') + (appendNewline === false ? '' : '\r\n')
+  if (payload.length === 0) throw new Error('nothing to send')
+  const bytes = Buffer.from(payload, 'utf8')
+  sendFile(session.spoolDir, bytes)
+  return { alias: session.alias, port: session.port, bytes: bytes.length }
 }
 
 function sanitize(alias) {
@@ -400,11 +412,7 @@ export function apply(ctx) {
       },
       async execute(args) {
         const session = pick(args.alias)
-        const text = String(args.text ?? '') + (args.appendNewline === false ? '' : '\r\n')
-        const bytes = Buffer.from(text, 'utf8')
-        if (bytes.length === 0) throw new Error('nothing to send')
-        sendFile(session.spoolDir, bytes)
-        return { alias: session.alias, port: session.port, bytes: bytes.length }
+        return queueWrite(session, args.text, args.appendNewline !== false)
       },
     })
 
@@ -441,6 +449,96 @@ export function apply(ctx) {
       rmSync(spoolRoot, { recursive: true, force: true })
     }
   })
+
+  // Operator page + JSON API. Optional: the host may run without the web carrier.
+  const web = ctx.get('webServer')
+  if (web) {
+    const pagePath = path.join(HERE, 'page.html')
+    ctx.effect(() => {
+      const disposersWeb = []
+      const json = (value, status = 200) => new Response(JSON.stringify(value), {
+        status,
+        headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+      })
+      const state = async (count) => ({
+        generatedAt: Date.now(),
+        ports: await listPorts().catch(() => []),
+        sessions: [...sessions.values()].map((session) => ({
+          alias: session.alias,
+          port: session.port,
+          baud: session.baud,
+          status: session.status,
+          total: session.total,
+          error: session.error,
+          lines: session.lines.slice(-count),
+        })),
+      })
+
+      disposersWeb.push(web.register({
+        kind: 'prefix', path: '/bench', auth: 'anonymous',
+        resource: async (request) => {
+          const url = new URL(request.url)
+          if (url.pathname !== '/bench/' && url.pathname !== '/bench') return json({ error: 'not found' }, 404)
+          return new Response(readFileSync(pagePath), {
+            headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+          })
+        },
+      }))
+      disposersWeb.push(web.register({
+        kind: 'prefix', path: '/bench/api', auth: 'anonymous',
+        handler: async (req, res) => {
+          const reply = (status, value) => {
+            res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+            res.end(JSON.stringify(value))
+          }
+          const readBody = () => new Promise((resolve) => {
+            let raw = ''
+            req.setEncoding('utf8')
+            req.on('data', (chunk) => { raw += chunk })
+            req.on('end', () => { try { resolve(raw ? JSON.parse(raw) : {}) } catch { resolve({}) } })
+            req.on('error', () => resolve({}))
+          })
+          const url = new URL(req.url ?? '/', 'http://localhost')
+          try {
+            if (url.pathname === '/bench/api/state') {
+              const count = Math.min(Math.max(Number(url.searchParams.get('lines') ?? 200), 1), 500)
+              return reply(200, await state(count))
+            }
+            if (url.pathname === '/bench/api/open') {
+              return reply(200, await open(await readBody()))
+            }
+            if (url.pathname === '/bench/api/send') {
+              const payload = await readBody()
+              const session = pick(payload.alias)
+              return reply(200, queueWrite(session, payload.text, payload.appendNewline !== false))
+            }
+            if (url.pathname === '/bench/api/close') {
+              const payload = await readBody()
+              const closed = []
+              if (payload.alias) {
+                const session = sessions.get(String(payload.alias))
+                if (!session) return reply(400, { error: `no open serial session named "${payload.alias}"` })
+                closeSession(session)
+                closed.push(session.alias)
+              } else {
+                for (const session of [...sessions.values()]) { closeSession(session); closed.push(session.alias) }
+              }
+              return reply(200, { closed })
+            }
+            return reply(404, { error: 'not found' })
+          } catch (error) {
+            return reply(400, { error: String(error instanceof Error ? error.message : error) })
+          }
+        },
+      }))
+
+      return () => {
+        for (const dispose of disposersWeb.splice(0)) {
+          try { dispose() } catch { /* best effort */ }
+        }
+      }
+    })
+  }
 }
 
 
