@@ -1,5 +1,5 @@
-// In-dialog bench strip: port select, live last line, send box and a shortcut to the full page.
-// build: dock-v3 (2026-12-13 19:49) - bump revision so the host rebuilds the bundle.
+// Floating bench capsule (shell.overlay): stays visible regardless of composer re-renders.
+// build: overlay-v1 (2026-12-13 19:52)
 window.__ModuleLoader__.load({
   id: 'dsh-embedded-bench',
   factory(require) {
@@ -7,8 +7,8 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const { useEffect, useState } = React
 
-    const muted = 'rgba(127,127,127,0.9)'
-    const line = '1px solid rgba(127,127,127,0.35)'
+    const muted = 'rgba(200,200,200,0.75)'
+    const line = '1px solid rgba(160,160,160,0.35)'
     const control = {
       background: 'transparent',
       color: 'inherit',
@@ -24,7 +24,7 @@ window.__ModuleLoader__.load({
       width: 8,
       height: 8,
       borderRadius: 4,
-      background: ok ? '#22c55e' : 'rgba(127,127,127,0.5)',
+      background: ok ? '#22c55e' : 'rgba(180,180,180,0.55)',
       display: 'inline-block',
       flex: 'none',
     })
@@ -43,6 +43,7 @@ window.__ModuleLoader__.load({
       const [state, setState] = useState(null)
       const [error, setError] = useState('')
       const [busy, setBusy] = useState(false)
+      const [expanded, setExpanded] = useState(false)
       const [port, setPort] = useState('')
       const [baud, setBaud] = useState(115200)
       const [text, setText] = useState('')
@@ -65,9 +66,13 @@ window.__ModuleLoader__.load({
       }, [])
 
       const ports = (state && state.ports) || []
-      const session = state && state.sessions && state.sessions[0]
+      const sessions = (state && state.sessions) || []
+      const session = sessions[0]
       const open = Boolean(session && session.status === 'open')
       const currentPort = port || (ports[0] && ports[0].port) || ''
+      const last = session && session.lines && session.lines.length
+        ? session.lines[session.lines.length - 1].text
+        : (open ? '等待数据…' : '未连接')
 
       useEffect(() => {
         if (session && session.baud) setBaud(session.baud)
@@ -87,15 +92,33 @@ window.__ModuleLoader__.load({
         setText('')
       })
 
-      const last = session && session.lines && session.lines.length
-        ? session.lines[session.lines.length - 1]
-        : (open ? '等待数据…' : '未连接')
+      const shell = { color: '#e8e8e8', fontSize: 12, fontFamily: 'inherit' }
+
+      if (!expanded) {
+        return h('button', {
+          type: 'button',
+          onClick: () => setExpanded(true),
+          title: session ? session.alias + ' @ ' + session.port : '串口工作台',
+          style: {
+            ...shell, position: 'fixed', right: 16, bottom: 16, zIndex: 2147483000,
+            display: 'flex', alignItems: 'center', gap: 6, maxWidth: 300,
+            background: 'rgba(28,28,30,0.92)', border: '1px solid rgba(255,255,255,0.16)',
+            borderRadius: 999, padding: '6px 12px', boxShadow: '0 6px 20px rgba(0,0,0,0.35)',
+            cursor: 'pointer', backdropFilter: 'blur(8px)',
+          },
+        }, h('span', { style: dot(open) }),
+        h('span', { style: { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 150 } }, session ? session.alias : '串口'),
+        h('span', { style: { color: muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 110 } }, last))
+      }
 
       return h('div', {
+        'data-bench': 'panel',
         style: {
-          display: 'flex', flexDirection: 'column', gap: 6, padding: '6px 2px 4px',
-          width: '100%', alignSelf: 'stretch', boxSizing: 'border-box',
-          fontSize: 12, color: 'inherit',
+          ...shell, position: 'fixed', right: 16, bottom: 16, zIndex: 2147483000, width: 390,
+          display: 'flex', flexDirection: 'column', gap: 6,
+          background: 'rgba(28,28,30,0.96)', border: '1px solid rgba(255,255,255,0.16)',
+          borderRadius: 12, padding: '10px 12px', boxShadow: '0 10px 30px rgba(0,0,0,0.45)',
+          backdropFilter: 'blur(10px)', boxSizing: 'border-box',
         },
       },
       h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
@@ -104,7 +127,7 @@ window.__ModuleLoader__.load({
           value: currentPort,
           disabled: open || busy,
           onChange: (event) => setPort(event.target.value),
-          style: { ...field, maxWidth: 180, cursor: 'pointer' },
+          style: { ...field, maxWidth: 170, cursor: 'pointer', background: '#1c1c1e' },
           title: '串口',
         },
         ports.length
@@ -113,7 +136,7 @@ window.__ModuleLoader__.load({
         h('input', {
           type: 'number', value: baud, disabled: open || busy, min: 300, max: 4000000,
           onChange: (event) => setBaud(event.target.value),
-          style: { ...field, width: 78 }, title: '波特率',
+          style: { ...field, width: 72, background: '#1c1c1e' }, title: '波特率',
         }),
         h('button', {
           type: 'button', onClick: connect, disabled: busy || (!open && !currentPort),
@@ -127,14 +150,18 @@ window.__ModuleLoader__.load({
         h('button', {
           type: 'button', onClick: () => window.open('/bench/', '_blank', 'noopener'),
           style: { ...control, marginLeft: 'auto' }, title: '完整工作台',
-        }, '工作台')),
+        }, '工作台'),
+        h('button', {
+          type: 'button', onClick: () => setExpanded(false),
+          style: { ...control, padding: '3px 7px' }, title: '收起',
+        }, '—')),
       h('div', { style: { color: muted, fontFamily: 'ui-monospace, Menlo, Consolas, monospace', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, last),
       h('div', { style: { display: 'flex', gap: 6 } },
         h('input', {
           value: text, onChange: (event) => setText(event.target.value),
           onKeyDown: (event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); if (text) send() } },
           placeholder: open ? '发送到串口（回车）' : '连接后可发送',
-          style: { ...field, flex: 1 }, disabled: !open,
+          style: { ...field, flex: 1, background: '#1c1c1e' }, disabled: !open,
         }),
         h('button', {
           type: 'button', onClick: send, disabled: !open || busy || !text,
@@ -146,8 +173,8 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots'],
       apply(ctx) {
-        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
-          name: 'conversation.composer.dock', id: 'embedded-bench-dock', order: 5,
+        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay', id: 'embedded-bench-capsule', order: 50,
         }, BenchDock))
       },
     }
