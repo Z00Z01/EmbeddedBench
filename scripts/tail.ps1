@@ -22,6 +22,7 @@ try {
 
 [Console]::Error.WriteLine("BENCH-READY")
 
+$tick = 0
 try {
     while ($true) {
         $chunk = $null
@@ -73,6 +74,17 @@ try {
         }
 
         Start-Sleep -Milliseconds 10
+
+        # A yanked USB adapter often leaves ReadExisting returning '' forever;
+        # notice the port leaving the OS list and exit so the host marks it dead.
+        $tick++
+        if ($tick % 25 -eq 0) {
+            try { $names = [System.IO.Ports.SerialPort]::GetPortNames() } catch { $names = @() }
+            if ($names -notcontains $Port) {
+                [Console]::Error.WriteLine("BENCH-ERROR port $Port disappeared")
+                exit 3
+            }
+        }
     }
 } finally {
     try { if ($serial.IsOpen) { $serial.Close() } } catch { }

@@ -21,11 +21,11 @@ window.__ModuleLoader__.load({
       cursor: 'pointer',
     }
     const field = { ...control, cursor: 'text', minWidth: 0 }
-    const dot = (ok) => ({
+    const dot = (status) => ({
       width: 8,
       height: 8,
       borderRadius: 4,
-      background: ok ? '#22c55e' : 'rgba(180,180,180,0.55)',
+      background: status === 'open' ? '#22c55e' : status === 'error' ? '#f59e0b' : 'rgba(180,180,180,0.55)',
       display: 'inline-block',
       flex: 'none',
     })
@@ -87,11 +87,18 @@ window.__ModuleLoader__.load({
       const ports = (state && state.ports) || []
       const sessions = (state && state.sessions) || []
       const active = sessions.find((item) => item.status === 'open')
-      const currentPort = port || (active && active.port) || (ports[0] && ports[0].port) || ''
-      const session = sessions.find((item) => item.port === currentPort) || null
+      const currentPort = port
+        || (active && active.port)
+        || (sessions.length === 1 && sessions[0].port)
+        || (ports[0] && ports[0].port)
+        || ''
+      const session = sessions.find((item) => item.port === currentPort)
+        || (sessions.length === 1 ? sessions[0] : null)
       const open = Boolean(session && session.status === 'open')
+      const status = session ? session.status : 'idle'
       const label = session
-        ? session.alias + ' @ ' + session.port
+        ? (session.alias === session.port ? session.port : session.alias + ' @ ' + session.port)
+          + (session.status === 'error' ? ' · 已断开' : '')
         : (currentPort ? currentPort + ' · 未连接' : '未选择串口')
       const last = session && session.lines && session.lines.length
         ? session.lines[session.lines.length - 1].text
@@ -180,7 +187,7 @@ window.__ModuleLoader__.load({
             borderRadius: 999, padding: '6px 12px', boxShadow: '0 6px 20px rgba(0,0,0,0.35)',
             cursor: 'grab', backdropFilter: 'blur(8px)', userSelect: 'none', touchAction: 'none',
           },
-        }, h('span', { style: dot(open) }),
+        }, h('span', { style: dot(status) }),
         h('span', { style: { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 150 } }, label),
         h('span', { style: { color: muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 110 } }, last))
         return pill
@@ -207,7 +214,7 @@ window.__ModuleLoader__.load({
         style: { ...control, marginLeft: 'auto', padding: '1px 7px', color: 'inherit' }, title: '收起',
       }, '—')),
       h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
-        h('span', { style: dot(open), title: open ? '已连接' : '未连接' }),
+        h('span', { style: dot(status), title: session && session.error ? session.error : (open ? '已连接' : '未连接') }),
         h('select', {
           value: currentPort,
           disabled: open || busy,

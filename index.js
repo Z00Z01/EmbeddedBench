@@ -532,6 +532,25 @@ export function apply(ctx) {
     sessions.delete(session.alias)
   }
 
+  // A dead adapter can leave the reader alive with a invalidated handle; the OS
+  // port list is the truth, so check it while the page polls state.
+  let aliveCheckAt = 0
+  const ensureAlive = async () => {
+    const open = [...sessions.values()].filter((session) => session.status === 'open')
+    if (open.length === 0 || Date.now() - aliveCheckAt < 1200) return
+    aliveCheckAt = Date.now()
+    let rows
+    try { rows = await listPorts({ fresh: true }) } catch { return }
+    const present = new Set(rows.map((row) => row.port))
+    for (const session of open) {
+      if (present.has(session.port)) continue
+      session.status = 'error'
+      session.error = `port ${session.port} disappeared (device unplugged); reopen with bench_serial_open`
+      try { session.child.kill() } catch { /* already gone */ }
+      settleWaiters(session, session.error)
+    }
+  }
+
   const open = async (args) => {
     const port = String(args.port ?? '').trim()
     if (!PORT_RE.test(port)) throw new Error(`invalid port "${port}"; expected COM3 or /dev/ttyUSB0`)
@@ -1310,7 +1329,9 @@ export function apply(ctx) {
         status,
         headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
       })
-      const state = async (count) => ({
+      const state = async (count) => {
+    await ensureAlive()
+    return {
         generatedAt: Date.now(),
         ports: await listPorts().catch(() => []),
         sessions: [...sessions.values()].map((session) => ({
@@ -1322,7 +1343,8 @@ export function apply(ctx) {
           error: session.error,
           lines: session.lines.slice(-count),
         })),
-      })
+      }
+      }
 
       disposersWeb.push(web.register({
         kind: 'prefix', path: '/bench', auth: 'anonymous',
