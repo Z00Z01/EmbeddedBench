@@ -31,7 +31,7 @@
         "en": "Serial ports, capture and reset tools the agent and you share in one session.",
         "zh": "串口、抓取与复位工具，Agent 和你共用同一套会话。"
       },
-      "icon": "https://raw.githubusercontent.com/Z00Z01/EmbeddedBench/15052af44ddee4fdf1b81266aedaf790ce5e1259/icon.svg",
+      "icon": "https://raw.githubusercontent.com/Z00Z01/EmbeddedBench/68a5026e8a522ddccf9a9f15019affb4c40f0556/icon.svg",
       "author": "Z00Z01",
       "homepage": "https://github.com/Z00Z01/EmbeddedBench#readme",
       "repository": {
@@ -57,7 +57,7 @@
           "source": {
             "type": "git",
             "url": "https://github.com/Z00Z01/EmbeddedBench.git",
-            "commit": "15052af44ddee4fdf1b81266aedaf790ce5e1259"
+            "commit": "68a5026e8a522ddccf9a9f15019affb4c40f0556"
           },
           "engines": {
             "dsh": ">=0.3.0-rc.1 <1.0.0"
