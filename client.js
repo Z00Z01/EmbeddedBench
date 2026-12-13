@@ -1,12 +1,13 @@
-// Floating bench capsule (shell.overlay): stays visible regardless of composer re-renders.
-// build: overlay-v1 (2026-12-13 19:52)
+// Floating bench capsule (shell.overlay): draggable, stays visible regardless of composer re-renders.
+// build: overlay-v2 (2026-12-13 19:54) - drag to reposition, position remembered per page origin.
 window.__ModuleLoader__.load({
   id: 'dsh-embedded-bench',
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { useEffect, useState } = React
+    const { useEffect, useRef, useState } = React
 
+    const POS_KEY = 'embedded-bench.pos'
     const muted = 'rgba(200,200,200,0.75)'
     const line = '1px solid rgba(160,160,160,0.35)'
     const control = {
@@ -29,6 +30,20 @@ window.__ModuleLoader__.load({
       flex: 'none',
     })
 
+    function loadPos() {
+      try {
+        const value = JSON.parse(localStorage.getItem(POS_KEY) || 'null')
+        if (value && typeof value.x === 'number' && typeof value.y === 'number') return value
+      } catch { /* ignore */ }
+      return null
+    }
+
+    function clampPos(x, y, width, height) {
+      const maxX = Math.max(0, window.innerWidth - width)
+      const maxY = Math.max(0, window.innerHeight - Math.max(48, height))
+      return { x: Math.min(Math.max(0, x), maxX), y: Math.min(Math.max(0, y), maxY) }
+    }
+
     async function api(path, body) {
       const init = body
         ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
@@ -47,6 +62,8 @@ window.__ModuleLoader__.load({
       const [port, setPort] = useState('')
       const [baud, setBaud] = useState(115200)
       const [text, setText] = useState('')
+      const [pos, setPos] = useState(loadPos)
+      const dragging = useRef(false)
 
       useEffect(() => {
         let alive = true
@@ -78,6 +95,39 @@ window.__ModuleLoader__.load({
         if (session && session.baud) setBaud(session.baud)
       }, [session && session.alias])
 
+      // Drag from anywhere on the capsule / panel grip; a real move suppresses the tap.
+      const beginDrag = (event, onTap) => {
+        if (event.button !== 0) return
+        event.preventDefault()
+        const rect = event.currentTarget.getBoundingClientRect()
+        const startX = event.clientX
+        const startY = event.clientY
+        let moved = false
+        let latest = null
+        dragging.current = true
+
+        const move = (ev) => {
+          const dx = ev.clientX - startX
+          const dy = ev.clientY - startY
+          if (!moved && Math.abs(dx) + Math.abs(dy) > 4) moved = true
+          if (!moved) return
+          latest = clampPos(rect.left + dx, rect.top + dy, rect.width, rect.height)
+          setPos(latest)
+        }
+        const up = () => {
+          window.removeEventListener('pointermove', move)
+          window.removeEventListener('pointerup', up)
+          dragging.current = false
+          if (moved) {
+            if (latest) { try { localStorage.setItem(POS_KEY, JSON.stringify(latest)) } catch { /* ignore */ } }
+          } else if (onTap) {
+            onTap()
+          }
+        }
+        window.addEventListener('pointermove', move)
+        window.addEventListener('pointerup', up)
+      }
+
       const run = async (work) => {
         setBusy(true)
         try { await work(); setError('') } catch (failure) { setError(String((failure && failure.message) || failure)) } finally { setBusy(false) }
@@ -92,35 +142,49 @@ window.__ModuleLoader__.load({
         setText('')
       })
 
+      const place = pos
+        ? { left: pos.x, top: pos.y, right: 'auto', bottom: 'auto' }
+        : { right: 16, bottom: 16 }
       const shell = { color: '#e8e8e8', fontSize: 12, fontFamily: 'inherit' }
 
       if (!expanded) {
-        return h('button', {
+        const pill = h('button', {
           type: 'button',
-          onClick: () => setExpanded(true),
-          title: session ? session.alias + ' @ ' + session.port : '串口工作台',
+          onPointerDown: (event) => beginDrag(event, () => setExpanded(true)),
+          title: (session ? session.alias + ' @ ' + session.port : '串口工作台') + '（可拖动）',
           style: {
-            ...shell, position: 'fixed', right: 16, bottom: 16, zIndex: 2147483000,
+            ...shell, position: 'fixed', ...place, zIndex: 2147483000,
             display: 'flex', alignItems: 'center', gap: 6, maxWidth: 300,
             background: 'rgba(28,28,30,0.92)', border: '1px solid rgba(255,255,255,0.16)',
             borderRadius: 999, padding: '6px 12px', boxShadow: '0 6px 20px rgba(0,0,0,0.35)',
-            cursor: 'pointer', backdropFilter: 'blur(8px)',
+            cursor: 'grab', backdropFilter: 'blur(8px)', userSelect: 'none', touchAction: 'none',
           },
         }, h('span', { style: dot(open) }),
         h('span', { style: { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 150 } }, session ? session.alias : '串口'),
         h('span', { style: { color: muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 110 } }, last))
+        return pill
       }
 
       return h('div', {
         'data-bench': 'panel',
         style: {
-          ...shell, position: 'fixed', right: 16, bottom: 16, zIndex: 2147483000, width: 390,
+          ...shell, position: 'fixed', ...place, zIndex: 2147483000, width: 390,
           display: 'flex', flexDirection: 'column', gap: 6,
           background: 'rgba(28,28,30,0.96)', border: '1px solid rgba(255,255,255,0.16)',
-          borderRadius: 12, padding: '10px 12px', boxShadow: '0 10px 30px rgba(0,0,0,0.45)',
+          borderRadius: 12, padding: '8px 12px 10px', boxShadow: '0 10px 30px rgba(0,0,0,0.45)',
           backdropFilter: 'blur(10px)', boxSizing: 'border-box',
         },
       },
+      h('div', {
+        onPointerDown: (event) => beginDrag(event),
+        style: { display: 'flex', alignItems: 'center', gap: 6, cursor: 'grab', userSelect: 'none', color: muted, touchAction: 'none', padding: '0 0 2px' },
+      },
+      h('span', { style: { letterSpacing: 2 } }, '⠿'),
+      h('span', null, session ? session.alias + ' @ ' + session.port : '串口'),
+      h('button', {
+        type: 'button', onClick: () => setExpanded(false),
+        style: { ...control, marginLeft: 'auto', padding: '1px 7px', color: 'inherit' }, title: '收起',
+      }, '—')),
       h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
         h('span', { style: dot(open), title: open ? '已连接' : '未连接' }),
         h('select', {
@@ -150,11 +214,7 @@ window.__ModuleLoader__.load({
         h('button', {
           type: 'button', onClick: () => window.open('/bench/', '_blank', 'noopener'),
           style: { ...control, marginLeft: 'auto' }, title: '完整工作台',
-        }, '工作台'),
-        h('button', {
-          type: 'button', onClick: () => setExpanded(false),
-          style: { ...control, padding: '3px 7px' }, title: '收起',
-        }, '—')),
+        }, '工作台')),
       h('div', { style: { color: muted, fontFamily: 'ui-monospace, Menlo, Consolas, monospace', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, last),
       h('div', { style: { display: 'flex', gap: 6 } },
         h('input', {
