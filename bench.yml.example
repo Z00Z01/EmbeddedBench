@@ -11,6 +11,8 @@
 #   baud     recommended console baud for bench_serial_open
 #   reset    shell command run by bench_reset {id, confirm:true}
 #            (adb reboot / openocd -f x.cfg / esptool --port {port} run / ...)
+#            These are templates: the tool must be installed, and not every board
+#            wires a reset line (see bench_serial_reset for RTS/DTR pulses).
 #   flash    suggested command text; bench_flash builds the real one from its args
 #
 # Discover VID/PID with bench_ports: it prints vid, pid and a device type line

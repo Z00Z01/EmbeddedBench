@@ -35,10 +35,19 @@ you can add the repo itself as an index:
 git+https://github.com/Z00Z01/EmbeddedBench.git?path=market%2Findex.json
 ```
 
-The index pins an exact commit, so installs are reproducible; bumping the
-version means committing the new code, then updating the pinned commit in
+The index pins an exact commit, so installs are reproducible; bumping the version
+means committing the new code, then updating the pinned commit in
 `market/index.json`. The file format is documented in `market/index.json`'s
 sibling notes and validated with `@deepseek-ai/dsh-plugin-market-index`.
+
+### Release checklist
+
+1. Bump `version` in `package.json` and add the same version to `market/index.json`.
+2. Commit, then copy the full commit SHA into the version's `source.commit`
+   (and point `icon` at that commit if it changed).
+3. Commit the index; `publishTimestamp` is the code commit's `git log -1 --format=%ct`.
+4. Verify before tagging: add the index in Discover and confirm the entry renders
+   and offers `install`; a malformed document is reported next to the index URL.
 
 ## Configuration
 
