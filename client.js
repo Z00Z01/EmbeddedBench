@@ -9,12 +9,9 @@ const benchBeacon = (tag, extra) => {
     }).catch(() => {})
   } catch { /* ignore */ }
 }
-benchBeacon('module')
-
 window.__ModuleLoader__.load({
   id: 'dsh-embedded-bench',
   factory(require) {
-    benchBeacon('factory')
     const React = require('react')
     const h = React.createElement
     const { useEffect, useRef, useState } = React
@@ -88,7 +85,6 @@ window.__ModuleLoader__.load({
     const BenchShell = (props) => h(BenchBoundary, null, h(BenchDock, props))
 
     function BenchDock() {
-      benchBeacon('render')
       const [state, setState] = useState(null)
       const [error, setError] = useState('')
       const [busy, setBusy] = useState(false)
@@ -301,7 +297,6 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots'],
       apply(ctx) {
-        benchBeacon('apply')
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay', id: 'embedded-bench-capsule', order: 50,
         }, BenchShell))
