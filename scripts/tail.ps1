@@ -53,14 +53,20 @@ try {
                 }
             }
 
-            # hardware reset pulse: RTS drives EN on most USB-UART bridges (esptool style)
+            # hardware reset pulse; control JSON says which line to assert, how long, and how to release
             $resetFile = Join-Path $SpoolDir '!reset'
             if (Test-Path -LiteralPath $resetFile) {
                 try {
+                    $raw = [System.IO.File]::ReadAllText($resetFile)
                     [System.IO.File]::Delete($resetFile)
-                    $serial.RtsEnable = $true
-                    Start-Sleep -Milliseconds 120
-                    $serial.RtsEnable = $false
+                    $ctl = $raw | ConvertFrom-Json
+                    if ($null -ne $ctl.dtr) { $serial.DtrEnable = [bool]$ctl.dtr }
+                    if ($null -ne $ctl.rts) { $serial.RtsEnable = [bool]$ctl.rts }
+                    $hold = 120
+                    if ($null -ne $ctl.holdMs) { $hold = [int]$ctl.holdMs }
+                    Start-Sleep -Milliseconds $hold
+                    if ($null -ne $ctl.releaseDtr) { $serial.DtrEnable = [bool]$ctl.releaseDtr } else { $serial.DtrEnable = $false }
+                    if ($null -ne $ctl.releaseRts) { $serial.RtsEnable = [bool]$ctl.releaseRts } else { $serial.RtsEnable = $false }
                 } catch {
                 }
             }

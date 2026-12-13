@@ -912,13 +912,17 @@ export function apply(ctx) {
     register({
       name: 'bench_serial_reset',
       description:
-        'Pulse RTS (the EN/reset line on most USB-UART bridges, esptool style) to restart the board attached to an ' +
-        'open session, then wait for the boot banner. No extra handle is opened: the reset goes through the same ' +
-        'child that owns the port. Useful for reproducing boot logs without touching the hardware.',
+        'Pulse a modem control line (RTS or DTR) to reboot the MCU on an open session, then wait for a boot banner ' +
+        'that appears AFTER the pulse. No extra handle is opened: the control JSON goes through the same child that ' +
+        'owns the port. Which line resets which board is wiring-dependent; pass line/invert for boards that differ. ' +
+        'Boards whose reset is not wired to RTS/DTR should use bench_reset (recipe command, e.g. adb reboot).',
       parameters: {
         type: 'object', additionalProperties: false,
         properties: {
           alias: { type: 'string' },
+          line: { type: 'string', enum: ['rts', 'dtr'], default: 'rts', description: 'control line to assert' },
+          invert: { type: 'boolean', default: false, description: 'assert the line with the opposite level' },
+          holdMs: { type: 'integer', minimum: 10, maximum: 5000, default: 120 },
           pattern: { type: 'string', description: 'regex to wait for after the pulse', default: 'rst:|boot:|Booting|second stage|login:' },
           timeoutMs: { type: 'integer', minimum: 500, maximum: 60000, default: 10000 },
         },
@@ -942,7 +946,14 @@ export function apply(ctx) {
         const session = pick(args.alias)
         if (session.status !== 'open') throw new Error(`session "${session.alias}" is ${session.status}; cannot reset`)
         const start = session.total
-        writeFileSync(path.join(session.spoolDir, '!reset'), 'pulse')
+        const level = args.invert ? false : true
+        const control = {
+          [args.line ?? 'rts']: level,
+          holdMs: Math.min(Math.max(Number(args.holdMs ?? 120), 10), 5000),
+          releaseDtr: false,
+          releaseRts: false,
+        }
+        writeFileSync(path.join(session.spoolDir, '!reset'), JSON.stringify(control))
         const timeoutMs = Math.min(Math.max(Number(args.timeoutMs ?? 10000), 500), 60000)
         const waited = await waitFor(session, String(args.pattern ?? 'rst:|boot:|Booting|second stage|login:'), timeoutMs, start)
         return { alias: session.alias, pulsed: true, matched: waited.matched, elapsedMs: waited.elapsedMs, line: waited.line }

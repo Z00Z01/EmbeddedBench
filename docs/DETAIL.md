@@ -134,6 +134,13 @@
 - RK3588（COM7, CP210x）实测：脉冲后 15 s 无横幅 → 该板 RTS 未接复位（复位仍用 `bench_reset {id:rk3588}` 的 `adb reboot`）。结论写在这：RTS 复位是板级相关，不是通用保证。
 - 双会话：COM8(esp32) + COM7(rk3588) 同时打开，标签页各自计数（32 行 / 独立缓冲），`?alias=esp32` 深链直接落在 ESP32 标签。
 
+## 普适化（v1.3）
+
+- 复位脉冲改成控制 JSON：`!reset` 文件里写 `{rts|dtr, holdMs, releaseDtr, releaseRts}`，`tail.ps1` 解析后按任意 线/RTS/DTR、任意电平、任意保持时长执行；工具参数 `line`、`invert`、`holdMs` 暴露给调用方。
+- 这样板卡差异全部落在参数/配置：`bench.yml` 决定 VID/PID→波特率/复位命令；`bench_serial_reset` 决定脉冲哪根线、什么极性；`bench_reset` 走 recipe 命令。`index.js` 里没有“ESP32/RK3588/STM32”分支。
+- 实测（ESP32，COM8）：JSON 协议复位仍约 183 ms 拿到新 `rst:0x1 …` 横幅。
+- `bench.yml` 注释标明 `settings` 是本机路径示例，换机器只改这里；README 增补「适配新板卡（不写代码）」表。
+
 ## 下一轮
 
 1. `bench.yml` 适配器：VID/PID 自动匹配烧录/复位命令（ST-Link、esptool、rkdeveloptool）。

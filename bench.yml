@@ -5,7 +5,9 @@
 # pid; `vids` accepts a comma separated list. Commands are suggestions
 # resolved against the operator's PATH; nothing is executed automatically.
 
-# Optional tool paths merged into bench_devices (PATH detection still applies).
+# Optional tool paths merged into bench_devices (PATH detection still applies) and
+# prepended to PATH for recipe reset commands, so `adb reboot` works even when the
+# tool is not on %PATH%. These two lines are this machine's layout; replace them.
 # Quote absolute Windows paths with single quotes so backslashes stay literal.
 settings:
   adb: 'D:\Code\Codeworks\HarmonyProject\LabGuard\hardware\tools\platform-tools\adb.exe'

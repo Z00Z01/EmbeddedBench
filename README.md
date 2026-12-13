@@ -26,6 +26,20 @@ Restart DSH when prompted, then check the tools with `bench_ports`.
 
 `bench_serial_tail` also reports `notable` lines (panic/assert/fail/error/timeout/…); those are appended to `%TEMP%\embedded-bench\tee\<alias>.log` so a crash trail survives the 2000-line ring buffer.
 
+## Adapter model (keep board quirks out of code)
+
+Nothing in `index.js` is board specific; differences are data in `bench.yml` plus tool arguments:
+
+| Difference | Where |
+| --- | --- |
+| USB identity → board name / baud / reset / flash hint | `bench.yml` `devices:` (VID/PID/vids matching) |
+| Tool paths (adb/hdc/…) | `bench.yml` `settings:` — merged into `bench_devices` and prepended to PATH |
+| Reset method | `bench_serial_reset` `line` (rts/dtr), `invert`, `holdMs`; or `bench_reset` running the recipe's `reset` command (adb reboot, openocd, esptool run…) |
+| Flashing | `bench_flash` tools + `extraArgs`; a recipe's `flash` string is a suggestion only |
+| Serial parameters | `bench_serial_open` `port`/`baud`; `bench_recipes` gives the recommended baud |
+
+Adding a board = one `bench.yml` rule plus the right tool arguments. No code change.
+
 ## Operator page
 
 While DSH is running, open `<GUI origin>/bench/` (for example
