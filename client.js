@@ -84,9 +84,13 @@ window.__ModuleLoader__.load({
 
       const ports = (state && state.ports) || []
       const sessions = (state && state.sessions) || []
-      const session = sessions[0]
+      const active = sessions.find((item) => item.status === 'open')
+      const currentPort = port || (active && active.port) || (ports[0] && ports[0].port) || ''
+      const session = sessions.find((item) => item.port === currentPort) || null
       const open = Boolean(session && session.status === 'open')
-      const currentPort = port || (ports[0] && ports[0].port) || ''
+      const label = session
+        ? session.alias + ' @ ' + session.port
+        : (currentPort ? currentPort + ' · 未连接' : '未选择串口')
       const last = session && session.lines && session.lines.length
         ? session.lines[session.lines.length - 1].text
         : (open ? '等待数据…' : '未连接')
@@ -151,7 +155,7 @@ window.__ModuleLoader__.load({
         const pill = h('button', {
           type: 'button',
           onPointerDown: (event) => beginDrag(event, () => setExpanded(true)),
-          title: (session ? session.alias + ' @ ' + session.port : '串口工作台') + '（可拖动）',
+          title: label + '（可拖动）',
           style: {
             ...shell, position: 'fixed', ...place, zIndex: 2147483000,
             display: 'flex', alignItems: 'center', gap: 6, maxWidth: 300,
@@ -160,7 +164,7 @@ window.__ModuleLoader__.load({
             cursor: 'grab', backdropFilter: 'blur(8px)', userSelect: 'none', touchAction: 'none',
           },
         }, h('span', { style: dot(open) }),
-        h('span', { style: { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 150 } }, session ? session.alias : '串口'),
+        h('span', { style: { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 150 } }, label),
         h('span', { style: { color: muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 110 } }, last))
         return pill
       }
@@ -180,7 +184,7 @@ window.__ModuleLoader__.load({
         style: { display: 'flex', alignItems: 'center', gap: 6, cursor: 'grab', userSelect: 'none', color: muted, touchAction: 'none', padding: '0 0 2px' },
       },
       h('span', { style: { letterSpacing: 2 } }, '⠿'),
-      h('span', null, session ? session.alias + ' @ ' + session.port : '串口'),
+      h('span', null, label),
       h('button', {
         type: 'button', onClick: () => setExpanded(false),
         style: { ...control, marginLeft: 'auto', padding: '1px 7px', color: 'inherit' }, title: '收起',

@@ -537,7 +537,9 @@ export function apply(ctx) {
     if (!PORT_RE.test(port)) throw new Error(`invalid port "${port}"; expected COM3 or /dev/ttyUSB0`)
     const baud = Number(args.baud ?? 115200)
     if (!Number.isInteger(baud) || baud < 300 || baud > 4000000) throw new Error('baud must be an integer between 300 and 4000000')
-    const alias = (args.alias && String(args.alias).trim()) || port
+    const explicitAlias = args.alias && String(args.alias).trim()
+    const samePort = [...sessions.values()].find((item) => item.port === port)
+    const alias = explicitAlias || (samePort ? samePort.alias : port)
     const retries = Math.max(0, Math.min(10, Number(args.retries ?? 0) | 0))
     const attempts = retries + 1
 
