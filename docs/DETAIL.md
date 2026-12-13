@@ -112,6 +112,14 @@
 - `/bench/api/send` 也支持 `hex` 字段；实测 API 发 `\r\n` → `bytes:2`，随后 wait `login:` 命中（缓冲命中 0 ms，行文本 `\relf2-buildroot login:`）。
 - 注意：插件热重载会清空会话与缓冲，重载后需重新 open；缓冲里已有的行才能 0 ms 命中。
 
+## 复位（v1.0）
+
+- `bench_reset {id}`：执行 bench.yml 里该 recipe 的 `reset` 命令，默认 dry-run，`confirm:true` 才跑（cmd.exe，超时 60 s）。
+- 实测：`id:rk3588` → `adb reboot`（exit 0），板子约 5.8 s 后回到 `elf2-buildroot login:`（`bench_serial_wait` 命中）。
+- 裸工具名解析：把 `bench.yml settings` 里的 adb/hdc 目录前置到 PATH，所以 `adb reboot` 不依赖系统 PATH（第一次实测正是因 PATH 无 adb 而失败，修复后通过）。
+- 守卫：`id:rk3588-console`（reset 为空）→ 报 `recipe "rk3588-console" declares no reset command`，不猜；`id:stlink` dry-run 显示 `openocd … -c "init; reset; exit"`（顺带修了 YAML 双引号 `\"` 反转义）。
+- 注意：`bench_devices` 的 toolchains 只报 PATH 里真实存在的工具（本机 python/adb/hdc）。
+
 ## 下一轮
 
 1. `bench.yml` 适配器：VID/PID 自动匹配烧录/复位命令（ST-Link、esptool、rkdeveloptool）。

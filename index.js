@@ -69,7 +69,10 @@ function parseBenchYml(text) {
   let current = null
   const unquote = (raw) => {
     const value = String(raw).trim()
-    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) return value.slice(1, -1)
+    if (value.startsWith('"') && value.endsWith('"') && value.length >= 2) {
+      return value.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\')
+    }
+    if (value.startsWith("'") && value.endsWith("'") && value.length >= 2) return value.slice(1, -1)
     return value
   }
   for (const raw of String(text).split(/\r?\n/)) {
@@ -390,10 +393,10 @@ function buildFlashCommand(args) {
   }
 }
 
-function runProcess(argv, timeoutMs) {
+function runProcess(argv, timeoutMs, env) {
   return new Promise((resolve) => {
     let out = ''
-    const child = spawn(argv[0], argv.slice(1), { windowsHide: true })
+    const child = spawn(argv[0], argv.slice(1), { windowsHide: true, env: env ?? process.env })
     const timer = setTimeout(() => {
       try { child.kill('SIGKILL') } catch { /* already gone */ }
     }, timeoutMs)
@@ -860,6 +863,49 @@ export function apply(ctx) {
         if (!existsSync(target)) throw new Error(`file not found: ${target} (relative paths resolve against the DSH process cwd; prefer an absolute path)`)
         const { code, out } = await runProcess(argv, Math.min(Math.max(Number(args.timeoutMs ?? 300000), 1000), 600000))
         return { ok: code === 0, dryRun: false, tool: args.tool, command: argv, exitCode: code, output: out.trim().slice(-4000) }
+      },
+    })
+
+    register({
+      name: 'bench_reset',
+      description:
+        'Run the reset command declared by a bench.yml recipe (e.g. "adb reboot", "esptool ... run", an openocd reset). ' +
+        'Dry-run unless confirm is true; only the recipe string from bench.yml is executed, through cmd.exe. ' +
+        'Recipes without a reset command fail loudly instead of guessing.',
+      parameters: {
+        type: 'object', additionalProperties: false, required: ['id'],
+        properties: {
+          id: { type: 'string', description: 'recipe id from bench_recipes' },
+          confirm: { type: 'boolean', default: false },
+          timeoutMs: { type: 'integer', minimum: 1000, maximum: 300000, default: 60000 },
+        },
+      },
+      output: {
+        schema: {
+          type: 'object', additionalProperties: false, required: ['ok', 'dryRun', 'id', 'command', 'exitCode', 'output'],
+          properties: {
+            ok: { type: 'boolean' }, dryRun: { type: 'boolean' }, id: { type: 'string' },
+            command: { type: 'string' }, exitCode: { type: 'integer' }, output: { type: 'string' },
+          },
+        },
+        render: (_args, v) => [{
+          type: 'text',
+          text: (v.dryRun ? '[dry-run] ' : '') + `${v.id}: ${v.command}` + (v.dryRun ? '\nconfirm:true to execute' : `\nexit ${v.exitCode}${v.output ? '\n' + v.output.slice(-1200) : ''}`),
+        }],
+      },
+      async execute(args) {
+        const recipe = loadBench().devices.find((item) => String(item.id ?? '') === String(args.id))
+        if (!recipe) throw new Error(`no recipe with id "${args.id}" in bench.yml`)
+        const command = String(recipe.reset ?? '').trim()
+        if (!command) throw new Error(`recipe "${args.id}" declares no reset command`)
+        if (!args.confirm) return { ok: true, dryRun: true, id: String(args.id), command, exitCode: -1, output: '' }
+        // recipe commands are written as bare tool names; bench.yml `settings` may pin their absolute paths
+        const dirs = Object.values(loadBench().settings).map((value) => path.dirname(String(value))).filter(Boolean)
+        const env = dirs.length
+          ? { ...process.env, PATH: `${[...new Set(dirs)].join(';')};${process.env.PATH ?? ''}` }
+          : process.env
+        const { code, out } = await runProcess(['cmd.exe', '/d', '/s', '/c', command], Math.min(Math.max(Number(args.timeoutMs ?? 60000), 1000), 300000), env)
+        return { ok: code === 0, dryRun: false, id: String(args.id), command, exitCode: code, output: out.trim().slice(-4000) }
       },
     })
 
