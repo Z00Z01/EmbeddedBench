@@ -89,6 +89,17 @@
   - 首步等 `NoSuchPatternXYZ`（300 ms）→ `timeout, completed: false`，第二步未执行（安全停止）
 - 用途：登录序列、`root`+口令、U-Boot 多级菜单、进 shell 后连跑几条命令；失败即停，避免把后续命令灌进错误状态。
 
+## 烧录命令（v0.7）
+
+- `bench_flash`：按工具生成烧录命令（`esptool` / `st-flash` / `rkdeveloptool` / `dfu-util`），默认 **dry-run** 只打印；只有 `confirm:true` 才检查文件存在并真正执行（超时 300 s，输出截尾）。
+- 实测 dry-run：
+  - `esptool.py --chip esp32s3 --port COM8 --baud 921600 write_flash 0x0 build/esp32_iotda.ino.bin`
+  - `st-flash --reset write LabGuard.hex 0x08000000`
+  - `rkdeveloptool wl 0x0 D:\Code\RK3588\update.img`
+  - `dfu-util -D firmware.bin -a 0`
+- 守卫实测：`confirm:true` + 不存在的文件 → `file not found: …（relative paths resolve against the DSH process cwd; prefer an absolute path）`；文件存在但工具不存在（本机无 esptool）→ `exit -1 / spawn esptool.py ENOENT`，不崩溃、不误写。
+- `port` 未给时自动取当前唯一打开的串口会话端口。
+
 ## 下一轮
 
 1. `bench.yml` 适配器：VID/PID 自动匹配烧录/复位命令（ST-Link、esptool、rkdeveloptool）。

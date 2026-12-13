@@ -361,6 +361,50 @@ function decodeModbus(hex) {
   return { ok: true, crcOk: true, summary: `${head}: ${bytes.length} bytes, payload ${bytes.slice(2, -2).map((b) => b.toString(16).padStart(2, '0')).join(' ')}` }
 }
 
+function buildFlashCommand(args) {
+  const file = args.file ? String(args.file) : '<firmware>'
+  const port = args.port ? String(args.port) : '<port>'
+  const offset = String(args.offset ?? '0x0')
+  const extra = Array.isArray(args.extraArgs) ? args.extraArgs.map(String) : []
+  const baud = String(args.baud ?? 460800)
+  switch (args.tool) {
+    case 'esptool':
+      return ['esptool.py', '--chip', String(args.chip ?? 'esp32'), '--port', port, '--baud', baud, 'write_flash', offset, file, ...extra]
+    case 'st-flash':
+      return ['st-flash', '--reset', 'write', file, offset, ...extra]
+    case 'rkdeveloptool': {
+      const mode = String(args.mode ?? 'wl')
+      if (mode === 'db') return ['rkdeveloptool', 'db', file, ...extra]
+      if (mode === 'ul') return ['rkdeveloptool', 'ul', file, ...extra]
+      return ['rkdeveloptool', 'wl', offset, file, ...extra]
+    }
+    case 'dfu-util':
+      return ['dfu-util', '-D', file, '-a', '0', ...extra]
+    default:
+      throw new Error(`unknown flash tool: ${args.tool}`)
+  }
+}
+
+function runProcess(argv, timeoutMs) {
+  return new Promise((resolve) => {
+    let out = ''
+    const child = spawn(argv[0], argv.slice(1), { windowsHide: true })
+    const timer = setTimeout(() => {
+      try { child.kill('SIGKILL') } catch { /* already gone */ }
+    }, timeoutMs)
+    child.stdout?.on('data', (chunk) => { out += chunk })
+    child.stderr?.on('data', (chunk) => { out += chunk })
+    child.on('error', (error) => {
+      clearTimeout(timer)
+      resolve({ code: -1, out: `${out}${error.message}` })
+    })
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      resolve({ code: code ?? -1, out })
+    })
+  })
+}
+
 export function apply(ctx) {
   const sessions = new Map()
   const spoolRoot = path.join(tmpdir(), `dsh-bench-${process.pid}`)
@@ -755,6 +799,62 @@ export function apply(ctx) {
       },
       async execute(args) {
         return decodeModbus(args.frame)
+      },
+    })
+
+    register({
+      name: 'bench_flash',
+      description:
+        'Build the flashing command for a firmware file (esptool, st-flash, rkdeveloptool, dfu-util) and list it. ' +
+        'Dry-run unless confirm is true: only then it checks the file exists and executes with a timeout. ' +
+        'Always print the command first; flashing is irreversible, so confirm explicitly.',
+      parameters: {
+        type: 'object', additionalProperties: false, required: ['tool'],
+        properties: {
+          tool: { type: 'string', enum: ['esptool', 'st-flash', 'rkdeveloptool', 'dfu-util'] },
+          file: { type: 'string', description: 'firmware image (absolute or workspace-relative)' },
+          chip: { type: 'string', enum: ['esp32', 'esp32s3', 'esp32c3', 'esp32c6'], default: 'esp32' },
+          port: { type: 'string', description: 'defaults to the open session port' },
+          baud: { type: 'integer', minimum: 9600, maximum: 3000000, default: 460800 },
+          offset: { type: 'string', default: '0x0' },
+          mode: { type: 'string', enum: ['db', 'wl', 'ul'], default: 'wl', description: 'rkdeveloptool sub-command' },
+          extraArgs: { type: 'array', items: { type: 'string' }, maxItems: 20 },
+          confirm: { type: 'boolean', default: false },
+          timeoutMs: { type: 'integer', minimum: 1000, maximum: 600000, default: 300000 },
+        },
+      },
+      output: {
+        schema: {
+          type: 'object', additionalProperties: false, required: ['ok', 'dryRun', 'tool', 'command', 'exitCode', 'output'],
+          properties: {
+            ok: { type: 'boolean' }, dryRun: { type: 'boolean' }, tool: { type: 'string' },
+            command: { type: 'array', items: { type: 'string' } },
+            exitCode: { type: 'integer' }, output: { type: 'string' },
+          },
+        },
+        render: (_args, v) => [{
+          type: 'text',
+          text: (v.dryRun ? '[dry-run] ' : '') + v.command.map((part) => (part.includes(' ') ? JSON.stringify(part) : part)).join(' ') +
+            (v.dryRun ? '\nconfirm:true to execute' : `\nexit ${v.exitCode}${v.output ? '\n' + v.output.slice(-1200) : ''}`),
+        }],
+      },
+      async execute(args) {
+        const resolved = { ...args }
+        if (!resolved.port) {
+          const open = [...sessions.values()]
+          if (open.length === 1) resolved.port = open[0].port
+        }
+        const argv = buildFlashCommand(resolved)
+        if (!args.confirm) return { ok: true, dryRun: true, tool: args.tool, command: argv, exitCode: -1, output: '' }
+        if (!args.file) throw new Error('file is required when confirm is true')
+        let target = path.resolve(String(args.file))
+        if (!existsSync(target) && !path.isAbsolute(String(args.file))) {
+          const alt = path.resolve(process.env.USERPROFILE ?? '', String(args.file))
+          if (existsSync(alt)) target = alt
+        }
+        if (!existsSync(target)) throw new Error(`file not found: ${target} (relative paths resolve against the DSH process cwd; prefer an absolute path)`)
+        const { code, out } = await runProcess(argv, Math.min(Math.max(Number(args.timeoutMs ?? 300000), 1000), 600000))
+        return { ok: code === 0, dryRun: false, tool: args.tool, command: argv, exitCode: code, output: out.trim().slice(-4000) }
       },
     })
 
