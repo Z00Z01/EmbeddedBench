@@ -1,6 +1,6 @@
 // In-dialog bench strip: port select, live last line, send box and a shortcut to the full page.
 window.__ModuleLoader__.load({
-  id: '@local/embedded-bench',
+  id: 'dsh-embedded-bench',
   factory(require) {
     const React = require('react')
     const h = React.createElement
