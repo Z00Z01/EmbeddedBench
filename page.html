@@ -30,6 +30,8 @@
   .tab { padding: 4px 10px; font-size: 12px; border-radius: 999px; background: #23262e; border: 1px solid var(--line); color: var(--dim); }
   .tab.active { border-color: var(--accent); color: var(--text); background: #1f2a3d; }
   .tab .dim { color: #5d6675; }
+  .tab .x { margin-left: 6px; padding: 0 2px; color: #6b7484; cursor: pointer; }
+  .tab .x:hover { color: #f87171; }
   pre.term { margin: 0; background: #0d0f13; border: 1px solid var(--line); border-radius: 8px; padding: 10px; height: 56vh; overflow: auto; white-space: pre-wrap; word-break: break-all; }
   pre.term .t { color: #5d6675; }
   .row { display: flex; gap: 8px; margin-top: 10px; }
@@ -128,6 +130,17 @@ function renderTabs(sessions) {
     b.className = 'tab' + (s.alias === selected ? ' active' : '')
     b.innerHTML = '<span class="dot ' + cls + '"></span>' + esc(s.alias) + ' <span class="dim">' + esc(s.port) + '</span>'
     b.onclick = () => { selected = s.alias; lastAlias = ''; lastTotal = -1; tick() }
+    const close = document.createElement('span')
+    close.className = 'x'
+    close.textContent = '×'
+    close.title = '结束这个会话'
+    close.onclick = async (event) => {
+      event.stopPropagation()
+      try { await api('/bench/api/close', { alias: s.alias }) } catch { /* already gone */ }
+      lastAlias = ''; lastTotal = -1
+      tick()
+    }
+    b.appendChild(close)
     box.appendChild(b)
   }
 }

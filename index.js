@@ -338,7 +338,17 @@ export function restoreSessions(spoolRoot) {
       restored: true,
     })
   }
-  return restored
+  // One tab per physical port: earlier runs could leave several aliases for the same port.
+  const byPort = new Map()
+  for (const session of restored) {
+    const key = session.port || `alias:${session.alias}`
+    const current = byPort.get(key)
+    if (!current) { byPort.set(key, session); continue }
+    const fresher = session.total > current.total
+    const plainAlias = session.alias === session.port && current.alias !== current.port
+    if (fresher || (session.total === current.total && plainAlias)) byPort.set(key, session)
+  }
+  return [...byPort.values()]
 }
 
 function sendFile(spoolDir, bytes) {
