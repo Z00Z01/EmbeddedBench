@@ -33,7 +33,9 @@ window.__ModuleLoader__.load({
     function loadPos() {
       try {
         const value = JSON.parse(localStorage.getItem(POS_KEY) || 'null')
-        if (value && typeof value.x === 'number' && typeof value.y === 'number') return value
+        if (value && typeof value.x === 'number' && typeof value.y === 'number') {
+          return { x: value.x, y: Math.max(56, value.y) }
+        }
       } catch { /* ignore */ }
       return null
     }
@@ -41,7 +43,7 @@ window.__ModuleLoader__.load({
     function clampPos(x, y, width, height) {
       const maxX = Math.max(0, window.innerWidth - width)
       const maxY = Math.max(0, window.innerHeight - Math.max(48, height))
-      return { x: Math.min(Math.max(0, x), maxX), y: Math.min(Math.max(0, y), maxY) }
+      return { x: Math.min(Math.max(0, x), maxX), y: Math.min(Math.max(56, y), maxY) }
     }
 
     async function api(path, body) {
@@ -104,7 +106,9 @@ window.__ModuleLoader__.load({
         let alive = true
         api('ui').then((value) => {
           if (!alive || !value) return
-          if (value.pos && typeof value.pos.x === 'number' && typeof value.pos.y === 'number') setPos(value.pos)
+          if (value.pos && typeof value.pos.x === 'number' && typeof value.pos.y === 'number') {
+            setPos({ x: value.pos.x, y: Math.max(56, value.pos.y) })
+          }
         }).catch(() => { /* fall back to the default corner */ })
         return () => { alive = false }
       }, [])
@@ -172,7 +176,7 @@ window.__ModuleLoader__.load({
           style: {
             ...shell, position: 'fixed', ...place, zIndex: 2147483000,
             display: 'flex', alignItems: 'center', gap: 6, maxWidth: 300,
-            background: 'rgba(28,28,30,0.92)', border: '1px solid rgba(255,255,255,0.16)',
+            background: 'rgba(28,28,30,0.92)', WebkitAppRegion: 'no-drag', border: '1px solid rgba(255,255,255,0.16)',
             borderRadius: 999, padding: '6px 12px', boxShadow: '0 6px 20px rgba(0,0,0,0.35)',
             cursor: 'grab', backdropFilter: 'blur(8px)', userSelect: 'none', touchAction: 'none',
           },
@@ -187,7 +191,7 @@ window.__ModuleLoader__.load({
         style: {
           ...shell, position: 'fixed', ...place, zIndex: 2147483000, width: 390,
           display: 'flex', flexDirection: 'column', gap: 6,
-          background: 'rgba(28,28,30,0.96)', border: '1px solid rgba(255,255,255,0.16)',
+          background: 'rgba(28,28,30,0.96)', WebkitAppRegion: 'no-drag', border: '1px solid rgba(255,255,255,0.16)',
           borderRadius: 12, padding: '8px 12px 10px', boxShadow: '0 10px 30px rgba(0,0,0,0.45)',
           backdropFilter: 'blur(10px)', boxSizing: 'border-box',
         },
