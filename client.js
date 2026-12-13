@@ -282,7 +282,7 @@ window.__ModuleLoader__.load({
         h('button', {
           type: 'button',
           onClick: () => {
-            api('browser', { url: location.origin + '/bench/' })
+            api('browser', {})
               .catch(() => { try { window.open('/bench/', '_blank', 'noopener') } catch { /* ignored */ } })
           },
           style: { ...control, marginLeft: 'auto' }, title: '完整工作台',

@@ -1414,8 +1414,17 @@ export function apply(ctx) {
             if (url.pathname === '/bench/api/browser') {
               if (req.method !== 'POST') return reply(405, { error: 'POST only' })
               const payload = await readBody()
+              const raw = String(payload.url ?? '').trim()
               let target
-              try { target = new URL(String(payload.url ?? '')) } catch { return reply(400, { error: 'url must be absolute' }) }
+              if (raw) {
+                try { target = new URL(raw) } catch { return reply(400, { error: 'url must be absolute' }) }
+              } else {
+                // The app shell runs the page under a custom scheme, so its origin is unusable;
+                // the socket's own port is the address a browser can actually reach.
+                const port = req.socket && req.socket.localPort
+                if (!port) return reply(400, { error: 'cannot determine the bench port' })
+                target = new URL(`http://127.0.0.1:${port}/bench/`)
+              }
               if (!/^https?:$/.test(target.protocol) || !['127.0.0.1', 'localhost', '::1', '[::1]'].includes(target.hostname)) {
                 return reply(400, { error: 'only loopback http(s) urls can be opened' })
               }
