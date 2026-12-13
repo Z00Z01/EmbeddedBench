@@ -18,7 +18,7 @@
  * so sending does not need a second (exclusive) handle on the port.
  */
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -231,6 +231,7 @@ function makeSession(alias, port, baud, spoolDir) {
     status: 'starting',
     error: '',
     openedAt: now(),
+    persistAt: 0,
   }
 
   const onData = (chunk) => {
@@ -253,6 +254,7 @@ function makeSession(alias, port, baud, spoolDir) {
       }
     }
     if (session.lines.length > MAX_LINES) session.lines.splice(0, session.lines.length - MAX_LINES)
+    if (session.total - session.persistAt >= 40) persistSession(session)
   }
 
   child.stdout.setEncoding('utf8')
@@ -267,6 +269,7 @@ function makeSession(alias, port, baud, spoolDir) {
   child.on('error', (error) => { session.status = 'error'; session.error = String(error.message) })
   child.on('close', (code) => {
     if (session.status !== 'error') session.status = code === 0 ? 'closed' : 'error'
+    persistSession(session)
     settleWaiters(session, session.error || `serial process exited (${code})`)
   })
 
@@ -280,6 +283,62 @@ function makeSession(alias, port, baud, spoolDir) {
 function settleWaiters(session, reason) {
   session.error = reason
   for (const waiter of session.waiters) waiter.settle({ matched: false, line: { t: 0, text: '' } })
+}
+
+/** Keep the tail of a session on disk so a DSH restart can show it again. */
+function persistSession(session) {
+  if (!session.spoolDir) return
+  session.persistAt = session.total
+  try {
+    writeFileSync(path.join(session.spoolDir, 'state.json'), JSON.stringify({
+      alias: session.alias,
+      port: session.port,
+      baud: session.baud,
+      updatedAt: now(),
+      total: session.total,
+      lines: session.lines.slice(-240),
+    }))
+  } catch { /* best effort: a missing tail is not worth failing a session */ }
+}
+
+/**
+ * Rebuild read-only sessions for spool directories left by an earlier run.
+ * They surface in the workbench as closed tabs with their last lines, so a
+ * restart no longer throws the log away.
+ */
+export function restoreSessions(spoolRoot) {
+  let entries = []
+  try { entries = readdirSync(spoolRoot, { withFileTypes: true }) } catch { return [] }
+  const restored = []
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue
+    const dir = path.join(spoolRoot, entry.name)
+    let state
+    try { state = JSON.parse(readFileSync(path.join(dir, 'state.json'), 'utf8')) } catch { continue }
+    if (!state || typeof state.alias !== 'string' || !state.alias) continue
+    const lines = Array.isArray(state.lines)
+      ? state.lines.filter((line) => line && typeof line.text === 'string').slice(-240)
+      : []
+    restored.push({
+      alias: state.alias,
+      port: String(state.port ?? ''),
+      baud: Number(state.baud) || 115200,
+      child: null,
+      spoolDir: dir,
+      lines,
+      partial: '',
+      total: Number(state.total) || lines.length,
+      notables: 0,
+      waiters: new Set(),
+      teeFile: path.join(tmpdir(), 'embedded-bench', 'tee', `${sanitize(state.alias)}.log`),
+      status: 'closed',
+      error: '上次运行遗留的会话；点「连接」可重新打开',
+      openedAt: Number(state.updatedAt) || now(),
+      persistAt: lines.length,
+      restored: true,
+    })
+  }
+  return restored
 }
 
 function sendFile(spoolDir, bytes) {
@@ -453,7 +512,8 @@ function runProcess(argv, timeoutMs, env) {
 
 export function apply(ctx) {
   const sessions = new Map()
-  const spoolRoot = path.join(tmpdir(), `dsh-bench-${process.pid}`)
+  const spoolRoot = path.join(tmpdir(), 'embedded-bench', 'spool')
+  for (const session of restoreSessions(spoolRoot)) sessions.set(session.alias, session)
 
   const pick = (alias) => {
     if (alias && alias.length > 0) {
@@ -467,6 +527,7 @@ export function apply(ctx) {
   }
 
   const closeSession = (session) => {
+    persistSession(session)
     try { session.child.kill() } catch { /* already gone */ }
     sessions.delete(session.alias)
   }
@@ -1231,7 +1292,8 @@ export function apply(ctx) {
       for (const dispose of disposers.splice(0)) {
         try { dispose() } catch { /* best effort */ }
       }
-      rmSync(spoolRoot, { recursive: true, force: true })
+      // Keep the spool on disk: the next start restores these tabs as closed.
+      if (process.env.EMBEDDED_BENCH_PURGE === '1') rmSync(spoolRoot, { recursive: true, force: true })
     }
   })
 
@@ -1342,5 +1404,5 @@ export function apply(ctx) {
 /** Exported for the unit tests only; the runtime surface is the Cordis plugin above. */
 export const internals = {
   parseBenchYml, deviceType, recipeMatches, modbusCrc, decodeModbus, listPorts,
-  queueBytes, settleWaiters, waitFor,
+  queueBytes, settleWaiters, waitFor, restoreSessions,
 }

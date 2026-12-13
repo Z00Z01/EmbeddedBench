@@ -136,6 +136,15 @@ JSON API (same origin, no auth, local only):
 - `POST /bench/api/send` `{alias, text, appendNewline}`
 - `POST /bench/api/close` `{alias}`
 
+## Surviving a restart
+
+Each session keeps its last 240 lines in `%TEMP%\embedded-bench\spool\<alias>\state.json`,
+written every 40 lines, on close, and on plugin unload. After DSH restarts the
+workbench lists those tabs again as `closed` with their tail intact, so a boot
+log or a crash scene is not lost with the process. Clicking **连接** on such a
+tab reopens the port (same alias) and starts a fresh buffer; set
+`EMBEDDED_BENCH_PURGE=1` before starting DSH to wipe the spool instead.
+
 ## Design
 
 See [docs/DETAIL.md](docs/DETAIL.md). Serial I/O runs through a PowerShell
