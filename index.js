@@ -278,9 +278,9 @@ function sanitize(alias) {
 }
 
 /** Resolve on the first buffered or incoming line matching pattern; timeout resolves unmatched. */
-function waitFor(session, pattern, timeoutMs) {
+function waitFor(session, pattern, timeoutMs, fromIndex = null) {
   const re = new RegExp(pattern, 'i')
-  const recent = session.lines.slice(-50)
+  const recent = fromIndex === null ? session.lines.slice(-50) : session.lines.slice(Math.max(0, fromIndex))
   for (let i = recent.length - 1; i >= 0; i -= 1) {
     if (re.test(recent[i].text)) return Promise.resolve({ matched: true, line: recent[i], elapsedMs: 0 })
   }
@@ -906,6 +906,46 @@ export function apply(ctx) {
           : process.env
         const { code, out } = await runProcess(['cmd.exe', '/d', '/s', '/c', command], Math.min(Math.max(Number(args.timeoutMs ?? 60000), 1000), 300000), env)
         return { ok: code === 0, dryRun: false, id: String(args.id), command, exitCode: code, output: out.trim().slice(-4000) }
+      },
+    })
+
+    register({
+      name: 'bench_serial_reset',
+      description:
+        'Pulse RTS (the EN/reset line on most USB-UART bridges, esptool style) to restart the board attached to an ' +
+        'open session, then wait for the boot banner. No extra handle is opened: the reset goes through the same ' +
+        'child that owns the port. Useful for reproducing boot logs without touching the hardware.',
+      parameters: {
+        type: 'object', additionalProperties: false,
+        properties: {
+          alias: { type: 'string' },
+          pattern: { type: 'string', description: 'regex to wait for after the pulse', default: 'rst:|boot:|Booting|second stage|login:' },
+          timeoutMs: { type: 'integer', minimum: 500, maximum: 60000, default: 10000 },
+        },
+      },
+      output: {
+        schema: {
+          type: 'object', additionalProperties: false, required: ['alias', 'pulsed', 'matched', 'elapsedMs', 'line'],
+          properties: {
+            alias: { type: 'string' }, pulsed: { type: 'boolean' }, matched: { type: 'boolean' }, elapsedMs: { type: 'integer' },
+            line: { type: 'object', additionalProperties: false, required: ['t', 'text'], properties: { t: { type: 'integer' }, text: { type: 'string' } } },
+          },
+        },
+        render: (_args, v) => [{
+          type: 'text',
+          text: v.matched
+            ? `${v.alias}: reset pulsed, "${v.line.text}" after ${v.elapsedMs} ms`
+            : `${v.alias}: reset pulsed, no banner within timeout`,
+        }],
+      },
+      async execute(args) {
+        const session = pick(args.alias)
+        if (session.status !== 'open') throw new Error(`session "${session.alias}" is ${session.status}; cannot reset`)
+        const start = session.total
+        writeFileSync(path.join(session.spoolDir, '!reset'), 'pulse')
+        const timeoutMs = Math.min(Math.max(Number(args.timeoutMs ?? 10000), 500), 60000)
+        const waited = await waitFor(session, String(args.pattern ?? 'rst:|boot:|Booting|second stage|login:'), timeoutMs, start)
+        return { alias: session.alias, pulsed: true, matched: waited.matched, elapsedMs: waited.elapsedMs, line: waited.line }
       },
     })
 

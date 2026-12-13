@@ -20,6 +20,7 @@ Restart DSH when prompted, then check the tools with `bench_ports`.
 - `bench_serial_open` / `bench_serial_tail` / `bench_serial_wait` / `bench_serial_cmd` / `bench_serial_script` / `bench_serial_save` / `bench_serial_send` / `bench_serial_close` — background line capture, regex filter, prompt waiting, multi-step scripts, write, log archive
 - `bench_modbus` — decode a Modbus RTU frame (hex) with CRC check and exception text
 - `bench_serial_send` accepts `hex` for raw binary frames (Modbus RTU), `text` for interactive consoles
+- `bench_serial_reset` — pulse RTS to reboot the board and wait for a fresh boot banner (board dependent)
 - `bench_reset` — run a bench.yml recipe's reset command (dry-run unless `confirm:true`)
 - `bench_flash` — build a flashing command for esptool/st-flash/rkdeveloptool/dfu-util (dry-run unless `confirm:true`)
 

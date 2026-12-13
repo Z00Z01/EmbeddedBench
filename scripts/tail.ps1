@@ -52,6 +52,18 @@ try {
                     Start-Sleep -Milliseconds 20
                 }
             }
+
+            # hardware reset pulse: RTS drives EN on most USB-UART bridges (esptool style)
+            $resetFile = Join-Path $SpoolDir '!reset'
+            if (Test-Path -LiteralPath $resetFile) {
+                try {
+                    [System.IO.File]::Delete($resetFile)
+                    $serial.RtsEnable = $true
+                    Start-Sleep -Milliseconds 120
+                    $serial.RtsEnable = $false
+                } catch {
+                }
+            }
         }
 
         Start-Sleep -Milliseconds 10

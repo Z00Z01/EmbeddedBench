@@ -127,6 +127,13 @@
 - 实测：单串口下打开 `COM7` 标签显示「0 行 / 暂无匹配行」，状态行 `COM7 @ COM7 · open`；关闭 `rk3588` 再以 `COM7` 打开，接口返回 `{"closed":["rk3588"]}`、`{"alias":"COM7","status":"open","reopened":true}`。
 - 限制：本机只有一个 USB-UART，多标签的并行数据流未做双设备实测；逻辑上每个会话独立 spool/缓冲，互不共享。
 
+## 复位脉冲与双会话实测（v1.2）
+
+- `bench_serial_reset {alias}`：向子进程 spool 写 `!reset`，`tail.ps1` 轮询到后拉低/释放 RTS（esptool 风格 EN 复位），随后等待新出现的启动横幅（`waitFor(..., fromIndex)`，不吃旧缓冲）。
+- ESP32（COM8, CH9102）实测两次：各约 150 ms 后拿到新的 `rst:0x1 (POWERON_RESET),boot:0x13 …`；第二次不再 0 ms 命中旧行，证明等待的是新输出、RTS 确实触发重启。
+- RK3588（COM7, CP210x）实测：脉冲后 15 s 无横幅 → 该板 RTS 未接复位（复位仍用 `bench_reset {id:rk3588}` 的 `adb reboot`）。结论写在这：RTS 复位是板级相关，不是通用保证。
+- 双会话：COM8(esp32) + COM7(rk3588) 同时打开，标签页各自计数（32 行 / 独立缓冲），`?alias=esp32` 深链直接落在 ESP32 标签。
+
 ## 下一轮
 
 1. `bench.yml` 适配器：VID/PID 自动匹配烧录/复位命令（ST-Link、esptool、rkdeveloptool）。
