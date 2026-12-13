@@ -1,8 +1,20 @@
 // Floating bench capsule (shell.overlay): draggable, stays visible regardless of composer re-renders.
 // build: overlay-v2 (2026-12-13 19:54) - drag to reposition, position remembered per page origin.
+const benchBeacon = (tag, extra) => {
+  try {
+    fetch('/bench/api/ui', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ client: Object.assign({ tag, at: Date.now(), href: location.href }, extra) }),
+    }).catch(() => {})
+  } catch { /* ignore */ }
+}
+benchBeacon('module')
+
 window.__ModuleLoader__.load({
   id: 'dsh-embedded-bench',
   factory(require) {
+    benchBeacon('factory')
     const React = require('react')
     const h = React.createElement
     const { useEffect, useRef, useState } = React
@@ -261,6 +273,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots'],
       apply(ctx) {
+        benchBeacon('apply')
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay', id: 'embedded-bench-capsule', order: 50,
         }, BenchDock))
