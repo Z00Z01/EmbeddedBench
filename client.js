@@ -68,7 +68,27 @@ window.__ModuleLoader__.load({
       return value
     }
 
+    class BenchBoundary extends React.Component {
+      constructor(props) {
+        super(props)
+        this.state = { error: null }
+      }
+      static getDerivedStateFromError(error) { return { error } }
+      componentDidCatch(error) { benchBeacon('render-error', { message: String(error && error.message) }) }
+      render() {
+        if (!this.state.error) return this.props.children
+        return h('div', {
+          style: {
+            position: 'fixed', right: 16, bottom: 16, zIndex: 2147483000, maxWidth: 360,
+            background: '#7f1d1d', color: '#fff', padding: '8px 10px', borderRadius: 8, fontSize: 12,
+          },
+        }, 'bench: ' + String(this.state.error.message))
+      }
+    }
+    const BenchShell = (props) => h(BenchBoundary, null, h(BenchDock, props))
+
     function BenchDock() {
+      benchBeacon('render')
       const [state, setState] = useState(null)
       const [error, setError] = useState('')
       const [busy, setBusy] = useState(false)
@@ -276,7 +296,7 @@ window.__ModuleLoader__.load({
         benchBeacon('apply')
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay', id: 'embedded-bench-capsule', order: 50,
-        }, BenchDock))
+        }, BenchShell))
       },
     }
   },
