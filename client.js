@@ -1,4 +1,5 @@
 // In-dialog bench strip: port select, live last line, send box and a shortcut to the full page.
+// build: dock-v3 (2026-12-13 19:49) - bump revision so the host rebuilds the bundle.
 window.__ModuleLoader__.load({
   id: 'dsh-embedded-bench',
   factory(require) {
