@@ -18,6 +18,20 @@ Restart DSH when prompted, then check the tools with `bench_ports`.
 - `bench_devices` — ports plus adb/hdc/openocd/esptool/arduino-cli/… on PATH
 - `bench_serial_open` / `bench_serial_tail` / `bench_serial_send` / `bench_serial_close` — background line capture, regex filter, write
 
+## Operator page
+
+While DSH is running, open `<GUI origin>/bench/` (for example
+`http://127.0.0.1:55769/bench/`) to pick a port, watch lines with the agent,
+filter by regex and send text. The page and the agent share the same
+sessions, so a port can only be attached once.
+
+JSON API (same origin, no auth, local only):
+
+- `GET /bench/api/state?lines=200`
+- `POST /bench/api/open` `{port, baud, alias}`
+- `POST /bench/api/send` `{alias, text, appendNewline}`
+- `POST /bench/api/close` `{alias}`
+
 ## Design
 
 See [docs/DETAIL.md](docs/DETAIL.md). Serial I/O runs through a PowerShell
