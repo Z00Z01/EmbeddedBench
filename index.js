@@ -18,7 +18,7 @@
  * so sending does not need a second (exclusive) handle on the port.
  */
 import { spawn } from 'node:child_process'
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -61,10 +61,11 @@ function deviceType(vid, pid, fallback) {
   return fallback || 'unknown serial device'
 }
 
-/** Minimal parser for the bench.yml subset: one `devices:` list of flat scalar maps. */
+/** Minimal parser for the bench.yml subset: `devices:` list of flat maps, optional `settings:` flat map. */
 function parseBenchYml(text) {
-  const items = []
-  let inDevices = false
+  const devices = []
+  const settings = {}
+  let section = null
   let current = null
   const unquote = (raw) => {
     const value = String(raw).trim()
@@ -75,10 +76,19 @@ function parseBenchYml(text) {
     const body = raw.trim()
     if (!body || body.startsWith('#')) continue
     const indent = raw.match(/^\s*/)[0].length
-    if (indent === 0 && body.endsWith(':')) { inDevices = body.slice(0, -1).trim() === 'devices'; continue }
-    if (!inDevices) continue
+    if (indent === 0 && body.endsWith(':')) {
+      section = body.slice(0, -1).trim()
+      current = null
+      continue
+    }
+    if (section === 'settings') {
+      const colon = body.indexOf(':')
+      if (colon > 0) settings[body.slice(0, colon).trim()] = unquote(body.slice(colon + 1))
+      continue
+    }
+    if (section !== 'devices') continue
     if (body.startsWith('- ')) {
-      if (current) items.push(current)
+      if (current) devices.push(current)
       current = {}
       const rest = body.slice(2).trim()
       const colon = rest.indexOf(':')
@@ -90,16 +100,16 @@ function parseBenchYml(text) {
     if (colon <= 0) continue
     current[body.slice(0, colon).trim()] = unquote(body.slice(colon + 1))
   }
-  if (current) items.push(current)
-  return items
+  if (current) devices.push(current)
+  return { devices, settings }
 }
 
 /** bench.yml rules, read once per call so operators can edit it live. */
-function loadRecipes() {
+function loadBench() {
   try {
     return parseBenchYml(readFileSync(path.join(HERE, 'bench.yml'), 'utf8'))
   } catch {
-    return []
+    return { devices: [], settings: {} }
   }
 }
 
@@ -188,6 +198,7 @@ function makeSession(alias, port, baud, spoolDir) {
     partial: '',
     total: 0,
     notables: 0,
+    waiters: new Set(),
     teeFile: path.join(tmpdir(), 'embedded-bench', 'tee', `${sanitize(alias)}.log`),
     status: 'starting',
     error: '',
@@ -208,6 +219,9 @@ function makeSession(alias, port, baud, spoolDir) {
           mkdirSync(path.dirname(session.teeFile), { recursive: true })
           writeFileSync(session.teeFile, `[${new Date().toISOString()}] ${text}\n`, { flag: 'a' })
         } catch { /* tee is best effort */ }
+      }
+      for (const waiter of session.waiters) {
+        if (waiter.re.test(text)) waiter.settle({ matched: true, line: { t: now(), text } })
       }
     }
     if (session.lines.length > MAX_LINES) session.lines.splice(0, session.lines.length - MAX_LINES)
@@ -253,6 +267,27 @@ function queueWrite(session, text, appendNewline = true) {
 
 function sanitize(alias) {
   return alias.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 40)
+}
+
+/** Resolve on the first buffered or incoming line matching pattern; timeout resolves unmatched. */
+function waitFor(session, pattern, timeoutMs) {
+  const re = new RegExp(pattern, 'i')
+  const recent = session.lines.slice(-50)
+  for (let i = recent.length - 1; i >= 0; i -= 1) {
+    if (re.test(recent[i].text)) return Promise.resolve({ matched: true, line: recent[i], elapsedMs: 0 })
+  }
+  return new Promise((resolve) => {
+    const started = Date.now()
+    const waiter = { re }
+    const settle = (value) => {
+      clearTimeout(timer)
+      session.waiters.delete(waiter)
+      resolve({ ...value, elapsedMs: Date.now() - started })
+    }
+    const timer = setTimeout(() => settle({ matched: false, line: { t: 0, text: '' } }), timeoutMs)
+    waiter.settle = settle
+    session.waiters.add(waiter)
+  })
 }
 
 function renderLines(lines) {
@@ -375,7 +410,14 @@ export function apply(ctx) {
         },
       },
       async execute() {
-        const [ports, tools] = await Promise.all([listPorts(), detectTools()])
+        const [ports, detected] = await Promise.all([listPorts(), detectTools()])
+        const configured = Object.entries(loadBench().settings)
+          .filter(([key, value]) => key !== 'version' && value && existsSync(value))
+          .map(([key, value]) => ({ name: key, path: value }))
+        const tools = [...detected]
+        for (const tool of configured) {
+          if (!tools.some((item) => item.name === tool.name)) tools.push(tool)
+        }
         return { platform: process.platform, ports, tools }
       },
     })
@@ -417,7 +459,7 @@ export function apply(ctx) {
         },
       },
       async execute(args) {
-        const recipes = loadRecipes()
+        const recipes = loadBench().devices
         const ports = await listPorts().catch(() => [])
         const result = []
         for (const recipe of recipes) {
@@ -508,6 +550,87 @@ export function apply(ctx) {
           lines: rows.slice(-limit), total: session.total, matched: rows.length,
           notables: session.notables, tee: session.teeFile,
         }
+      },
+    })
+
+    register({
+      name: 'bench_serial_wait',
+      description:
+        'Block until a line matching a regular expression arrives on an open session, or until timeout. ' +
+        'Checks the recent buffer first, so a prompt already printed resolves immediately. Useful for boot ' +
+        'banners, login prompts, U-Boot, "probe success". timeoutMs defaults to 15000, maximum 120000. ' +
+        'On timeout it returns matched:false with recent context so you can see where the console actually is.',
+      parameters: {
+        type: 'object', additionalProperties: false, required: ['pattern'],
+        properties: {
+          alias: { type: 'string' },
+          pattern: { type: 'string', description: 'JavaScript regular expression, case-insensitive' },
+          timeoutMs: { type: 'integer', minimum: 100, maximum: 120000, default: 15000 },
+        },
+      },
+      output: {
+        schema: {
+          type: 'object', additionalProperties: false, required: ['alias', 'port', 'pattern', 'matched', 'elapsedMs', 'line', 'recent'],
+          properties: {
+            alias: { type: 'string' }, port: { type: 'string' }, pattern: { type: 'string' },
+            matched: { type: 'boolean' }, elapsedMs: { type: 'integer' },
+            line: { type: 'object', additionalProperties: false, required: ['t', 'text'], properties: { t: { type: 'integer' }, text: { type: 'string' } } },
+            recent: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['t', 'text'], properties: { t: { type: 'integer' }, text: { type: 'string' } } } },
+          },
+        },
+        render: (_args, v) => {
+          if (v.matched) return [{ type: 'text', text: `${v.alias}: matched ${JSON.stringify(v.pattern)} after ${v.elapsedMs} ms\n${renderLines([v.line])}` }]
+          return [{ type: 'text', text: `${v.alias}: timeout after ${v.elapsedMs} ms, ${v.recent.length} recent line(s)\n${renderLines(v.recent.slice(-10))}` }]
+        },
+      },
+      async execute(args) {
+        const session = pick(args.alias)
+        const timeoutMs = Math.min(Math.max(Number(args.timeoutMs ?? 15000), 100), 120000)
+        const result = await waitFor(session, String(args.pattern), timeoutMs)
+        return {
+          alias: session.alias, port: session.port, pattern: String(args.pattern),
+          matched: result.matched, elapsedMs: result.elapsedMs, line: result.line,
+          recent: session.lines.slice(-10),
+        }
+      },
+    })
+
+    register({
+      name: 'bench_serial_cmd',
+      description:
+        'Send one line to an open session and (optionally) wait for the response pattern in the same call. ' +
+        'This is the usual REPL/console loop collapsed into one step: write "help\\n", expect "commands:". ' +
+        'Returns bytes written and, when expect is given, the matched line or a timeout with recent context.',
+      parameters: {
+        type: 'object', additionalProperties: false, required: ['command'],
+        properties: {
+          alias: { type: 'string' },
+          command: { type: 'string', description: 'line without the trailing newline' },
+          expect: { type: 'string', description: 'JavaScript regular expression to wait for' },
+          timeoutMs: { type: 'integer', minimum: 100, maximum: 120000, default: 15000 },
+        },
+      },
+      output: {
+        schema: {
+          type: 'object', additionalProperties: false, required: ['alias', 'port', 'bytes', 'matched', 'elapsedMs', 'line'],
+          properties: {
+            alias: { type: 'string' }, port: { type: 'string' }, bytes: { type: 'integer' },
+            matched: { type: 'boolean' }, elapsedMs: { type: 'integer' },
+            line: { type: 'object', additionalProperties: false, required: ['t', 'text'], properties: { t: { type: 'integer' }, text: { type: 'string' } } },
+          },
+        },
+        render: (_args, v) => {
+          if (!v.matched) return [{ type: 'text', text: `${v.alias}: sent ${v.bytes} byte(s); no match within ${v.elapsedMs} ms` }]
+          return [{ type: 'text', text: `${v.alias}: sent ${v.bytes} byte(s); matched after ${v.elapsedMs} ms\n${renderLines([v.line])}` }]
+        },
+      },
+      async execute(args) {
+        const session = pick(args.alias)
+        const written = queueWrite(session, String(args.command), true)
+        if (!args.expect) return { ...written, matched: false, elapsedMs: 0, line: { t: 0, text: '' } }
+        const timeoutMs = Math.min(Math.max(Number(args.timeoutMs ?? 15000), 100), 120000)
+        const result = await waitFor(session, String(args.expect), timeoutMs)
+        return { ...written, matched: result.matched, elapsedMs: result.elapsedMs, line: result.line }
       },
     })
 

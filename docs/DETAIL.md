@@ -66,6 +66,12 @@
 - 实测：COM7（CP210x）命中 `rk3588-console` 与兜底 `serial-console`，115200。
 - 触发词 tee：行内出现 `panic/assert/fail/error/timeout/watchdog/segfault/oops/fatal` 时，追加写入 `%TEMP%\embedded-bench\tee\<alias>.log`，`bench_serial_tail` 返回 `notables` 计数与文件路径。实测发送 `Kernel panic - not syncing: bench tee self-test` 后，tee 文件出现带 ISO 时间戳的同一行。
 
+## 交互原语与工具探测（v0.4）
+
+- `bench_serial_wait`：正则等待（先查最近 50 行缓冲，命中立即返回；否则挂进位器，行到达即唤醒），超时返回 `matched:false` + 最近上下文。实测 `login:` 命中 0 ms，故意不存在的模式 1202 ms 超时并带回 4 行现场。
+- `bench_serial_cmd`：一行写入 + 等待合并，`{command:"", expect:"login:"}` 实测 37 ms 命中。
+- `bench.yml` 新增 `settings:` 平铺映射（如 `adb`、`hdc` 绝对路径），`bench_devices` 会把真实存在的配置工具并入 PATH 探测结果；实测 `toolchains: python, adb, hdc`。
+
 ## 下一轮
 
 1. `bench.yml` 适配器：VID/PID 自动匹配烧录/复位命令（ST-Link、esptool、rkdeveloptool）。

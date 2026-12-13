@@ -5,6 +5,12 @@
 # pid; `vids` accepts a comma separated list. Commands are suggestions
 # resolved against the operator's PATH; nothing is executed automatically.
 
+# Optional tool paths merged into bench_devices (PATH detection still applies).
+# Quote absolute Windows paths with single quotes so backslashes stay literal.
+settings:
+  adb: 'D:\Code\Codeworks\HarmonyProject\LabGuard\hardware\tools\platform-tools\adb.exe'
+  hdc: 'D:\Code\DevEco Studio\sdk\default\openharmony\toolchains\hdc.exe'
+
 devices:
   - id: rk3588
     name: Rockchip RK3588 (ELF 2 / EVB)
