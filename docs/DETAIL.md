@@ -44,8 +44,23 @@
 - 行切分按 `\r?\n`；二进制协议请用后续的协议探针，不要用 tail。
 - 发送无回显确认，写成功不代表设备收到；用 `bench_serial_tail` 复核。
 
+## 实测记录（RK3588 / ELF 2，2026-12-13）
+
+- `bench_ports` → `COM7  CP210x USB-UART`，115200 8N1；同板 adb 在线（`6a6926e06c2def0b`）。
+- `bench_serial_send` 空行唤醒控制台 → `bench_serial_tail` 读到 `elf2-buildroot login:`；输入 `root` 与错误密码返回 `Login incorrect`，证明双向链路通。
+- `adb reboot` 后一次性抓到 1400+ 行启动日志（内核 4–11 s、`Welcome to ELF 2 Board`、登录提示）。
+- 顺带暴露硬件状态：`ov13855 3-0036: Unexpected sensor id(000000), ret(-5)`、`dw9763 ... -5` → 摄像头未识别；`rk-pcie ... PCIe Link Fail` 为未插 M.2 的正常噪声。
+
+## 操作页与 JSON API
+
+`<GUI origin>/bench/`：端口/波特率、连接、实时行、正则过滤、发送框；1 s 轮询，和助手共用同一批会话。API：`GET /bench/api/state`、`POST /bench/api/open|send|close`。注意 `webServer` 的 `resource` 路由只服务 GET/HEAD，POST 必须走 `handler` 路由。
+
+## Client 悬浮条（v0.2）
+
+`client.js` 注册到 `conversation.composer.dock`：端口下拉、波特率、连接/断开、最后一行、发送框、跳转完整页；`package.json` 已加 `dsh.client` 与 `./client` 导出。在 asar 安装版中 Client 产物随 Web 构建生成，刷新页面不可见时需重启 DSH 或经 `dev:web` 重建。
+
 ## 下一轮
 
-1. Client 悬浮条：串口选择 + 最近行 + 发送框（`conversation.composer.dock`）。
-2. `bench.yml` 适配器：VID/PID 自动匹配烧录命令。
-3. 触发词 tee：出现 `panic`/`assert`/`Fail` 自动落盘并在对话中提示。
+1. `bench.yml` 适配器：VID/PID 自动匹配烧录/复位命令（ST-Link、esptool、rkdeveloptool）。
+2. 触发词 tee：出现 `panic`/`assert`/`Fail` 自动落盘并在对话中提示。
+3. 协议探针：按帧解析 Modbus/自定义二进制，替代纯文本 tail。
