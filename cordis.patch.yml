@@ -1,0 +1,3 @@
+- insert:
+    - id: embedded-bench
+      name: '@local/embedded-bench'

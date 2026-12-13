@@ -1,0 +1,446 @@
+﻿/**
+ * Embedded Bench (host half).
+ *
+ * Gives the agent eyes and hands on the bench:
+ *  - bench_ports         enumerate serial ports with their USB identity
+ *  - bench_devices       serial ports + detected embedded toolchains
+ *  - bench_serial_open   attach to a port and start buffering lines
+ *  - bench_serial_tail   read recent lines (optionally filtered)
+ *  - bench_serial_send   write text/bytes to the attached port
+ *  - bench_serial_close  detach
+ *
+ * Serial I/O is delegated to a PowerShell child that owns the
+ * System.IO.Ports.SerialPort handle; the plugin never imports a native
+ * module. Outbound bytes travel through a spool directory the child polls,
+ * so sending does not need a second (exclusive) handle on the port.
+ */
+import { spawn } from 'node:child_process'
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+export const name = 'embedded-bench'
+export const inject = ['tools']
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const PS = process.env.SystemRoot
+  ? path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  : 'powershell.exe'
+const PORTS_SCRIPT = path.join(HERE, 'scripts', 'ports.ps1')
+const TOOLS_SCRIPT = path.join(HERE, 'scripts', 'tools.ps1')
+const TAIL_SCRIPT = path.join(HERE, 'scripts', 'tail.ps1')
+
+const MAX_LINES = 2000
+const PORT_RE = /^(COM\d{1,3}|\/dev\/tty[A-Za-z0-9._-]+)$/
+
+/** USB identity -> short device type; unknown devices fall back to the PnP name. */
+const USB_TYPES = [
+  { vid: '1A86', pid: '7523', type: 'CH340 USB-UART' },
+  { vid: '1A86', pid: '55D4', type: 'CH9102 USB-UART' },
+  { vid: '10C4', pid: 'EA60', type: 'CP210x USB-UART' },
+  { vid: '0403', pid: '6001', type: 'FT232 USB-UART' },
+  { vid: '0403', pid: '6015', type: 'FT231X USB-UART' },
+  { vid: '0483', pid: '374B', type: 'ST-Link V2 (STMicro)' },
+  { vid: '0483', pid: '374E', type: 'ST-Link V2-1 (STMicro)' },
+  { vid: '303A', pid: '1001', type: 'ESP32-S USB-JTAG' },
+  { vid: '2E8A', pid: '000A', type: 'Raspberry Pi Pico' },
+  { vid: '2341', pid: '0043', type: 'Arduino Uno' },
+  { vid: '2207', pid: '*', type: 'Rockchip (RK loader/adb)' },
+]
+
+function deviceType(vid, pid, fallback) {
+  if (vid) {
+    const hit = USB_TYPES.find((u) => u.vid === vid.toUpperCase() && (u.pid === '*' || u.pid === (pid ?? '').toUpperCase()))
+    if (hit) return hit.type
+  }
+  return fallback || 'unknown serial device'
+}
+
+function runPowerShell(script, args, { timeoutMs = 15000 } = {}) {
+  return new Promise((resolve, reject) => {
+    let child
+    try {
+      child = spawn(PS, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, ...args], {
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+    } catch (error) {
+      reject(error)
+      return
+    }
+    let stdout = ''
+    let stderr = ''
+    const timer = setTimeout(() => {
+      child.kill()
+      reject(new Error(`powershell timed out after ${timeoutMs}ms: ${script}`))
+    }, timeoutMs)
+    child.stdout.setEncoding('utf8')
+    child.stderr.setEncoding('utf8')
+    child.stdout.on('data', (chunk) => { stdout += chunk })
+    child.stderr.on('data', (chunk) => { stderr += chunk })
+    child.on('error', (error) => { clearTimeout(timer); reject(error) })
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      if (code === 0) resolve(stdout)
+      else reject(new Error(`powershell exited ${code}: ${(stderr || stdout).trim().slice(0, 800)}`))
+    })
+  })
+}
+
+async function listPorts() {
+  const stdout = await runPowerShell(PORTS_SCRIPT, [], { timeoutMs: 20000 })
+  const text = stdout.trim()
+  if (!text) return []
+  const parsed = JSON.parse(text)
+  const rows = Array.isArray(parsed) ? parsed : [parsed]
+  return rows
+    .filter((row) => row && typeof row.port === 'string' && row.port.length > 0)
+    .map((row) => ({
+      port: row.port,
+      device: typeof row.device === 'string' ? row.device : '',
+      manufacturer: typeof row.manufacturer === 'string' ? row.manufacturer : '',
+      vid: row.vid ?? '',
+      pid: row.pid ?? '',
+      type: deviceType(row.vid, row.pid, row.device),
+    }))
+}
+
+async function detectTools() {
+  const stdout = await runPowerShell(TOOLS_SCRIPT, [], { timeoutMs: 20000 })
+  const text = stdout.trim()
+  if (!text) return []
+  const parsed = JSON.parse(text)
+  const rows = Array.isArray(parsed) ? parsed : [parsed]
+  return rows
+    .filter((row) => row && typeof row.name === 'string')
+    .map((row) => ({ name: row.name, path: row.path ?? '' }))
+}
+
+function now() { return Date.now() }
+
+function makeSession(alias, port, baud, spoolDir) {
+  const child = spawn(PS, [
+    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+    '-File', TAIL_SCRIPT,
+    '-Port', port, '-Baud', String(baud), '-SpoolDir', spoolDir,
+  ], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+
+  const session = {
+    alias, port, baud, child, spoolDir,
+    lines: [],
+    partial: '',
+    total: 0,
+    status: 'starting',
+    error: '',
+    openedAt: now(),
+  }
+
+  const onData = (chunk) => {
+    session.partial += chunk
+    const parts = session.partial.split(/\r?\n/)
+    session.partial = parts.pop() ?? ''
+    for (const raw of parts) {
+      const text = raw.replace(/\r$/, '')
+      session.lines.push({ t: now(), text })
+      session.total += 1
+    }
+    if (session.lines.length > MAX_LINES) session.lines.splice(0, session.lines.length - MAX_LINES)
+  }
+
+  child.stdout.setEncoding('utf8')
+  child.stderr.setEncoding('utf8')
+  child.stdout.on('data', onData)
+  child.stderr.on('data', (chunk) => {
+    const line = String(chunk).trim()
+    if (!line) return
+    if (line.startsWith('BENCH-READY')) { session.status = 'open'; return }
+    if (line.startsWith('BENCH-ERROR')) { session.status = 'error'; session.error = line.slice('BENCH-ERROR'.length).trim() }
+  })
+  child.on('error', (error) => { session.status = 'error'; session.error = String(error.message) })
+  child.on('close', (code) => {
+    if (session.status !== 'error') session.status = code === 0 ? 'closed' : 'error'
+    if (session.status === 'closed') session.error = session.error || `serial process exited (${code})`
+  })
+
+  return session
+}
+
+function sendFile(spoolDir, bytes) {
+  mkdirSync(spoolDir, { recursive: true })
+  const fileName = `${Date.now()}-${Math.random().toString(16).slice(2, 8)}.b64`
+  const full = path.join(spoolDir, fileName)
+  const tmp = `${full}.tmp`
+  writeFileSync(tmp, Buffer.from(bytes).toString('base64'))
+  // rename is atomic on the same volume; the child only sees complete files
+  renameSync(tmp, full)
+  return full
+}
+
+function sanitize(alias) {
+  return alias.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 40)
+}
+
+function renderLines(lines) {
+  return lines.map((line) => `[${new Date(line.t).toLocaleTimeString('zh-CN', { hour12: false })}] ${line.text}`).join('\n')
+}
+
+export function apply(ctx) {
+  const sessions = new Map()
+  const spoolRoot = path.join(tmpdir(), `dsh-bench-${process.pid}`)
+
+  const pick = (alias) => {
+    if (alias && alias.length > 0) {
+      const s = sessions.get(alias)
+      if (!s) throw new Error(`no open serial session named "${alias}" (open: ${[...sessions.keys()].join(', ') || 'none'})`)
+      return s
+    }
+    if (sessions.size === 1) return [...sessions.values()][0]
+    if (sessions.size === 0) throw new Error('no serial session is open; call bench_serial_open first')
+    throw new Error(`several sessions are open (${[...sessions.keys()].join(', ')}); pass alias`)
+  }
+
+  const closeSession = (session) => {
+    try { session.child.kill() } catch { /* already gone */ }
+    sessions.delete(session.alias)
+  }
+
+  const open = async (args) => {
+    const port = String(args.port ?? '').trim()
+    if (!PORT_RE.test(port)) throw new Error(`invalid port "${port}"; expected COM3 or /dev/ttyUSB0`)
+    const baud = Number(args.baud ?? 115200)
+    if (!Number.isInteger(baud) || baud < 300 || baud > 4000000) throw new Error('baud must be an integer between 300 and 4000000')
+    const alias = (args.alias && String(args.alias).trim()) || port
+    if (sessions.has(alias)) {
+      const existing = sessions.get(alias)
+      if (existing.port === port) return { alias, port, baud, status: existing.status, reopened: false }
+      closeSession(existing)
+    }
+    const spoolDir = path.join(spoolRoot, sanitize(alias))
+    rmSync(spoolDir, { recursive: true, force: true })
+    mkdirSync(spoolDir, { recursive: true })
+    const session = makeSession(alias, port, baud, spoolDir)
+    sessions.set(alias, session)
+    const deadline = now() + 6000
+    while (session.status === 'starting' && now() < deadline) {
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    if (session.status === 'error') {
+      const message = session.error || 'failed to open port'
+      closeSession(session)
+      throw new Error(message)
+    }
+    return { alias, port, baud, status: session.status, reopened: true }
+  }
+
+  const disposers = []
+  const register = (tool) => disposers.push(ctx.tools.register(tool))
+
+  ctx.effect(() => {
+    register({
+      name: 'bench_ports',
+      description:
+        'List serial ports (COMx) with USB vendor/product ids and a short device type. ' +
+        'Call this before opening a port when you do not know which COM port the board is on. ' +
+        'Returns every port the operating system exposes, including idle ones.',
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['ports'],
+          properties: {
+            ports: {
+              type: 'array',
+              items: {
+                type: 'object', additionalProperties: false,
+                required: ['port', 'device', 'manufacturer', 'vid', 'pid', 'type'],
+                properties: {
+                  port: { type: 'string' }, device: { type: 'string' }, manufacturer: { type: 'string' },
+                  vid: { type: 'string' }, pid: { type: 'string' }, type: { type: 'string' },
+                },
+              },
+            },
+          },
+        },
+        render: (_args, value) => {
+          if (value.ports.length === 0) return [{ type: 'text', text: 'No serial ports detected.' }]
+          const lines = value.ports.map((p) => `${p.port}\t${p.type}\t${p.device}`)
+          return [{ type: 'text', text: lines.join('\n') }]
+        },
+      },
+      async execute() {
+        return { ports: await listPorts() }
+      },
+    })
+
+    register({
+      name: 'bench_devices',
+      description:
+        'Snapshot of the bench: serial ports plus embedded toolchains found on PATH ' +
+        '(adb, hdc, openocd, esptool, arduino-cli, arm-none-eabi-gcc, ...). ' +
+        'Use this when a board does not respond to decide whether the host side is set up at all.',
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+      output: {
+        schema: {
+          type: 'object', additionalProperties: false,
+          required: ['platform', 'ports', 'tools'],
+          properties: {
+            platform: { type: 'string' },
+            ports: { type: 'array', items: { type: 'object', additionalProperties: true } },
+            tools: {
+              type: 'array',
+              items: { type: 'object', additionalProperties: false, required: ['name', 'path'], properties: { name: { type: 'string' }, path: { type: 'string' } } },
+            },
+          },
+        },
+        render: (_args, value) => {
+          const ports = value.ports.length === 0 ? 'no serial ports' : value.ports.map((p) => `${p.port} (${p.type})`).join(', ')
+          const tools = value.tools.length === 0 ? 'none detected' : value.tools.map((t) => t.name).join(', ')
+          return [{ type: 'text', text: `platform: ${value.platform}\nserial: ${ports}\ntoolchains: ${tools}` }]
+        },
+      },
+      async execute() {
+        const [ports, tools] = await Promise.all([listPorts(), detectTools()])
+        return { platform: process.platform, ports, tools }
+      },
+    })
+
+    register({
+      name: 'bench_serial_open',
+      description:
+        'Open a serial port and start buffering lines in the background (default 115200 8N1). ' +
+        'Returns immediately once the port is open; use bench_serial_tail to read output. ' +
+        'The port stays attached across turns until bench_serial_close.',
+      parameters: {
+        type: 'object', additionalProperties: false, required: ['port'],
+        properties: {
+          port: { type: 'string', description: 'COM5 or /dev/ttyUSB0' },
+          baud: { type: 'integer', minimum: 300, maximum: 4000000, default: 115200 },
+          alias: { type: 'string', description: 'short name for later calls, defaults to the port name' },
+        },
+      },
+      output: {
+        schema: {
+          type: 'object', additionalProperties: false, required: ['alias', 'port', 'baud', 'status', 'reopened'],
+          properties: { alias: { type: 'string' }, port: { type: 'string' }, baud: { type: 'integer' }, status: { type: 'string' }, reopened: { type: 'boolean' } },
+        },
+        render: (_args, v) => [{ type: 'text', text: `${v.alias}: ${v.port} @ ${v.baud} - ${v.status}` }],
+      },
+      async execute(args) {
+        return open(args)
+      },
+    })
+
+    register({
+      name: 'bench_serial_tail',
+      description:
+        'Read buffered lines from an open serial session, oldest first. ' +
+        'Use filter as a regular expression to keep only matching lines (e.g. "error|fail|WARN"). ' +
+        'lines defaults to 40, maximum 500. Reports how many lines were dropped by the filter.',
+      parameters: {
+        type: 'object', additionalProperties: false,
+        properties: {
+          alias: { type: 'string' },
+          lines: { type: 'integer', minimum: 1, maximum: 500, default: 40 },
+          filter: { type: 'string' },
+        },
+      },
+      output: {
+        schema: {
+          type: 'object', additionalProperties: false, required: ['alias', 'port', 'status', 'lines', 'total', 'matched'],
+          properties: {
+            alias: { type: 'string' }, port: { type: 'string' }, status: { type: 'string' },
+            lines: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['t', 'text'], properties: { t: { type: 'integer' }, text: { type: 'string' } } } },
+            total: { type: 'integer' }, matched: { type: 'integer' },
+          },
+        },
+        render: (_args, v) => {
+          if (v.lines.length === 0) {
+            return [{ type: 'text', text: `${v.alias} (${v.status}): no buffered lines yet (total ${v.total}).` }]
+          }
+          return [{ type: 'text', text: `${v.alias} (${v.status}): ${v.matched} line(s)\n${renderLines(v.lines)}` }]
+        },
+      },
+      async execute(args) {
+        const session = pick(args.alias)
+        const limit = Math.min(Math.max(Number(args.lines ?? 40), 1), 500)
+        let rows = session.lines
+        if (args.filter) {
+          const re = new RegExp(String(args.filter), 'i')
+          rows = rows.filter((line) => re.test(line.text))
+        }
+        return {
+          alias: session.alias, port: session.port, status: session.status,
+          lines: rows.slice(-limit), total: session.total, matched: rows.length,
+        }
+      },
+    })
+
+    register({
+      name: 'bench_serial_send',
+      description:
+        'Write text to an open serial session (UTF-8). appendNewline defaults to true, which is what ' +
+        'interactive consoles such as U-Boot, busybox and STM32 shell prompts expect. ' +
+        'The write is queued through the existing port handle; a short delay may occur before bytes leave.',
+      parameters: {
+        type: 'object', additionalProperties: false, required: ['text'],
+        properties: {
+          alias: { type: 'string' },
+          text: { type: 'string' },
+          appendNewline: { type: 'boolean', default: true },
+        },
+      },
+      output: {
+        schema: {
+          type: 'object', additionalProperties: false, required: ['alias', 'port', 'bytes'],
+          properties: { alias: { type: 'string' }, port: { type: 'string' }, bytes: { type: 'integer' } },
+        },
+        render: (_args, v) => [{ type: 'text', text: `sent ${v.bytes} byte(s) to ${v.alias} (${v.port})` }],
+      },
+      async execute(args) {
+        const session = pick(args.alias)
+        const text = String(args.text ?? '') + (args.appendNewline === false ? '' : '\r\n')
+        const bytes = Buffer.from(text, 'utf8')
+        if (bytes.length === 0) throw new Error('nothing to send')
+        sendFile(session.spoolDir, bytes)
+        return { alias: session.alias, port: session.port, bytes: bytes.length }
+      },
+    })
+
+    register({
+      name: 'bench_serial_close',
+      description: 'Detach one serial session (alias) or every session when alias is omitted.',
+      parameters: { type: 'object', additionalProperties: false, properties: { alias: { type: 'string' } } },
+      output: {
+        schema: { type: 'object', additionalProperties: false, required: ['closed'], properties: { closed: { type: 'array', items: { type: 'string' } } } },
+        render: (_args, v) => [{ type: 'text', text: v.closed.length === 0 ? 'no sessions were open' : `closed: ${v.closed.join(', ')}` }],
+      },
+      async execute(args) {
+        const closed = []
+        if (args.alias) {
+          const session = sessions.get(String(args.alias))
+          if (!session) throw new Error(`no open serial session named "${args.alias}"`)
+          closeSession(session)
+          closed.push(session.alias)
+        } else {
+          for (const session of [...sessions.values()]) {
+            closeSession(session)
+            closed.push(session.alias)
+          }
+        }
+        return { closed }
+      },
+    })
+
+    return () => {
+      for (const session of [...sessions.values()]) closeSession(session)
+      for (const dispose of disposers.splice(0)) {
+        try { dispose() } catch { /* best effort */ }
+      }
+      rmSync(spoolRoot, { recursive: true, force: true })
+    }
+  })
+}
+
+

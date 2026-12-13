@@ -1,0 +1,4 @@
+{
+  "name": "Embedded Bench",
+  "description": "Serial ports, device snapshots and toolchain detection for embedded boards."
+}

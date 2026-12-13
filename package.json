@@ -1,0 +1,24 @@
+{
+  "name": "@local/embedded-bench",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Serial ports, device snapshots and toolchain detection for embedded boards.",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "scripts",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" }
+  }
+}
