@@ -3,6 +3,9 @@
 A DSH plugin that gives the agent a bench: serial ports, device snapshots and
 toolchain detection, so debugging hardware does not depend on screenshots.
 
+Runs on Windows (PowerShell 5.1+ and `System.IO.Ports`). Board-specific quirks
+live in `bench.yml`, not in code.
+
 ## Install
 
 ```powershell
