@@ -1,5 +1,7 @@
 # Embedded Bench
 
+[English](README.md) · [简体中文](README.zh.md)
+
 A DSH plugin that gives the agent a bench: serial ports, device snapshots and
 toolchain detection, so debugging hardware does not depend on screenshots.
 
