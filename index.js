@@ -1415,19 +1415,20 @@ export function apply(ctx) {
               if (req.method !== 'POST') return reply(405, { error: 'POST only' })
               const payload = await readBody()
               const raw = String(payload.url ?? '').trim()
-              let target
+              const port = req.socket && req.socket.localPort
+              const fallback = port ? new URL(`http://127.0.0.1:${port}/bench/`) : null
+              let target = null
               if (raw) {
-                try { target = new URL(raw) } catch { return reply(400, { error: 'url must be absolute' }) }
-              } else {
-                // The app shell runs the page under a custom scheme, so its origin is unusable;
-                // the socket's own port is the address a browser can actually reach.
-                const port = req.socket && req.socket.localPort
-                if (!port) return reply(400, { error: 'cannot determine the bench port' })
-                target = new URL(`http://127.0.0.1:${port}/bench/`)
+                try {
+                  const candidate = new URL(raw)
+                  // The shell page origin is a custom scheme (dsh-app://), so only trust loopback http(s).
+                  if (/^https?:$/.test(candidate.protocol) && ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(candidate.hostname)) {
+                    target = candidate
+                  }
+                } catch { /* fall through to the socket port */ }
               }
-              if (!/^https?:$/.test(target.protocol) || !['127.0.0.1', 'localhost', '::1', '[::1]'].includes(target.hostname)) {
-                return reply(400, { error: 'only loopback http(s) urls can be opened' })
-              }
+              target = target ?? fallback
+              if (!target) return reply(400, { error: 'cannot determine the bench port' })
               // The desktop shell blocks window.open(), so the page is handed to the system browser instead.
               spawn('cmd', ['/c', 'start', '', target.href], { windowsHide: true, detached: true, stdio: 'ignore' }).unref()
               return reply(200, { opened: target.href })
