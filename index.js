@@ -260,7 +260,12 @@ function sendFile(spoolDir, bytes) {
 function queueWrite(session, text, appendNewline = true) {
   const payload = String(text ?? '') + (appendNewline === false ? '' : '\r\n')
   if (payload.length === 0) throw new Error('nothing to send')
-  const bytes = Buffer.from(payload, 'utf8')
+  return queueBytes(session, Buffer.from(payload, 'utf8'))
+}
+
+/** Queue raw bytes (hex frames, binary protocols) through the same handle. */
+function queueBytes(session, bytes) {
+  if (!bytes || bytes.length === 0) throw new Error('nothing to send')
   sendFile(session.spoolDir, bytes)
   return { alias: session.alias, port: session.port, bytes: bytes.length }
 }
@@ -935,14 +940,16 @@ export function apply(ctx) {
     register({
       name: 'bench_serial_send',
       description:
-        'Write text to an open serial session (UTF-8). appendNewline defaults to true, which is what ' +
-        'interactive consoles such as U-Boot, busybox and STM32 shell prompts expect. ' +
-        'The write is queued through the existing port handle; a short delay may occur before bytes leave.',
+        'Write to an open serial session. Text goes out as UTF-8 and appendNewline defaults to true (what ' +
+        'U-Boot, busybox and STM32 shells expect). Pass hex instead of text to send raw bytes (Modbus RTU, ' +
+        'binary frames); hex is sent verbatim with no newline. The write is queued through the existing port ' +
+        'handle, so a short delay may occur before bytes leave.',
       parameters: {
-        type: 'object', additionalProperties: false, required: ['text'],
+        type: 'object', additionalProperties: false,
         properties: {
           alias: { type: 'string' },
           text: { type: 'string' },
+          hex: { type: 'string', description: 'raw bytes as hex, e.g. "01 03 00 00 00 0A C5 CD"' },
           appendNewline: { type: 'boolean', default: true },
         },
       },
@@ -955,6 +962,12 @@ export function apply(ctx) {
       },
       async execute(args) {
         const session = pick(args.alias)
+        if (args.hex !== undefined) {
+          const cleaned = String(args.hex).replace(/0x/gi, '').replace(/[\s,;:-]/g, '')
+          if (!/^[0-9a-fA-F]+$/.test(cleaned) || cleaned.length % 2 !== 0) throw new Error('hex must be an even number of hex digits')
+          return queueBytes(session, Buffer.from(cleaned, 'hex'))
+        }
+        if (args.text === undefined || String(args.text).length === 0) throw new Error('pass text or hex')
         return queueWrite(session, args.text, args.appendNewline !== false)
       },
     })

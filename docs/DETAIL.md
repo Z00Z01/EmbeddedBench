@@ -100,6 +100,12 @@
 - 守卫实测：`confirm:true` + 不存在的文件 → `file not found: …（relative paths resolve against the DSH process cwd; prefer an absolute path）`；文件存在但工具不存在（本机无 esptool）→ `exit -1 / spawn esptool.py ENOENT`，不崩溃、不误写。
 - `port` 未给时自动取当前唯一打开的串口会话端口。
 
+## 十六进制发送（v0.8）
+
+- `bench_serial_send` 新增 `hex`：按字节原样写串口（无自动换行），用于 Modbus RTU 请求、二进制帧；`text` 与 `hex` 二选一，非法 hex 直接报 `hex must be an even number of hex digits`。
+- 实测：`hex:"0d"` → 板端 login 提示被换行唤醒（尾随 2 行 → `elf2-buildroot login:`，13 ms 命中）。
+- 子进程本来就按字节写（`Write($bytes,0,len)`），所以二进制帧不会被 UTF-8 编码破坏。
+
 ## 下一轮
 
 1. `bench.yml` 适配器：VID/PID 自动匹配烧录/复位命令（ST-Link、esptool、rkdeveloptool）。
