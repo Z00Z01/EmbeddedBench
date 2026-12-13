@@ -1,0 +1,55 @@
+# Embedded Bench adapter recipes.
+#
+# Minimal YAML subset understood by the plugin: a single `devices:` list,
+# each item a flat map of scalars. Values may be quoted. `*` matches any
+# pid; `vids` accepts a comma separated list. Commands are suggestions
+# resolved against the operator's PATH; nothing is executed automatically.
+
+devices:
+  - id: rk3588
+    name: Rockchip RK3588 (ELF 2 / EVB)
+    vid: "2207"
+    pid: "*"
+    baud: 1500000
+    reset: "adb reboot"
+    flash: "rkdeveloptool db MiniLoaderAll.bin && rkdeveloptool ul update.img"
+
+  - id: rk3588-console
+    name: Rockchip debug console (CP210x/CH340)
+    vids: "10c4,1a86"
+    pid: "*"
+    baud: 115200
+    reset: ""
+    flash: ""
+
+  - id: esp32s3
+    name: Espressif ESP32-S3
+    vid: "303a"
+    pid: "1001"
+    baud: 115200
+    reset: "esptool --chip esp32s3 --before default_reset --after hard_reset run"
+    flash: "esptool --chip esp32s3 write_flash 0x0 firmware.bin"
+
+  - id: stlink
+    name: ST-Link / STM32
+    vid: "0483"
+    pid: "374e"
+    baud: 115200
+    reset: "openocd -f interface/stlink.cfg -f target/stm32f1x.cfg -c \"init; reset; exit\""
+    flash: "openocd -f interface/stlink.cfg -f target/stm32f1x.cfg -c \"program firmware.elf verify reset exit\""
+
+  - id: ch340-uart
+    name: Generic USB-UART (CH340/CH9102/FT232)
+    vids: "1a86,0403"
+    pid: "*"
+    baud: 115200
+    reset: ""
+    flash: ""
+
+  - id: serial-console
+    name: Any serial console
+    vid: "*"
+    pid: "*"
+    baud: 115200
+    reset: ""
+    flash: ""

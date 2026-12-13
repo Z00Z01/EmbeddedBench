@@ -35,6 +35,7 @@ const TOOLS_SCRIPT = path.join(HERE, 'scripts', 'tools.ps1')
 const TAIL_SCRIPT = path.join(HERE, 'scripts', 'tail.ps1')
 
 const MAX_LINES = 2000
+const TRIGGER_RE = /\b(panic|assert(ed|ion)?|fail(ed|ure)?|error|timeout|watchdog|segfault|oops|fatal)\b/i
 const PORT_RE = /^(COM\d{1,3}|\/dev\/tty[A-Za-z0-9._-]+)$/
 
 /** USB identity -> short device type; unknown devices fall back to the PnP name. */
@@ -58,6 +59,58 @@ function deviceType(vid, pid, fallback) {
     if (hit) return hit.type
   }
   return fallback || 'unknown serial device'
+}
+
+/** Minimal parser for the bench.yml subset: one `devices:` list of flat scalar maps. */
+function parseBenchYml(text) {
+  const items = []
+  let inDevices = false
+  let current = null
+  const unquote = (raw) => {
+    const value = String(raw).trim()
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) return value.slice(1, -1)
+    return value
+  }
+  for (const raw of String(text).split(/\r?\n/)) {
+    const body = raw.trim()
+    if (!body || body.startsWith('#')) continue
+    const indent = raw.match(/^\s*/)[0].length
+    if (indent === 0 && body.endsWith(':')) { inDevices = body.slice(0, -1).trim() === 'devices'; continue }
+    if (!inDevices) continue
+    if (body.startsWith('- ')) {
+      if (current) items.push(current)
+      current = {}
+      const rest = body.slice(2).trim()
+      const colon = rest.indexOf(':')
+      if (colon > 0) current[rest.slice(0, colon).trim()] = unquote(rest.slice(colon + 1))
+      continue
+    }
+    if (!current) continue
+    const colon = body.indexOf(':')
+    if (colon <= 0) continue
+    current[body.slice(0, colon).trim()] = unquote(body.slice(colon + 1))
+  }
+  if (current) items.push(current)
+  return items
+}
+
+/** bench.yml rules, read once per call so operators can edit it live. */
+function loadRecipes() {
+  try {
+    return parseBenchYml(readFileSync(path.join(HERE, 'bench.yml'), 'utf8'))
+  } catch {
+    return []
+  }
+}
+
+function recipeMatches(recipe, port) {
+  const vids = String(recipe.vids ?? recipe.vid ?? '*').toUpperCase().split(',').map((v) => v.trim()).filter(Boolean)
+  const pid = String(recipe.pid ?? '*').toUpperCase()
+  const portVid = String(port.vid ?? '').toUpperCase()
+  const portPid = String(port.pid ?? '').toUpperCase()
+  if (!portVid) return vids.includes('*')
+  if (!vids.includes('*') && !vids.includes(portVid)) return false
+  return pid === '*' || pid === portPid
 }
 
 function runPowerShell(script, args, { timeoutMs = 15000 } = {}) {
@@ -134,6 +187,8 @@ function makeSession(alias, port, baud, spoolDir) {
     lines: [],
     partial: '',
     total: 0,
+    notables: 0,
+    teeFile: path.join(tmpdir(), 'embedded-bench', 'tee', `${sanitize(alias)}.log`),
     status: 'starting',
     error: '',
     openedAt: now(),
@@ -147,6 +202,13 @@ function makeSession(alias, port, baud, spoolDir) {
       const text = raw.replace(/\r$/, '')
       session.lines.push({ t: now(), text })
       session.total += 1
+      if (TRIGGER_RE.test(text)) {
+        session.notables += 1
+        try {
+          mkdirSync(path.dirname(session.teeFile), { recursive: true })
+          writeFileSync(session.teeFile, `[${new Date().toISOString()}] ${text}\n`, { flag: 'a' })
+        } catch { /* tee is best effort */ }
+      }
     }
     if (session.lines.length > MAX_LINES) session.lines.splice(0, session.lines.length - MAX_LINES)
   }
@@ -319,6 +381,64 @@ export function apply(ctx) {
     })
 
     register({
+      name: 'bench_recipes',
+      description:
+        'Adapter recipes from bench.yml: each rule matches a USB VID/PID (or vids list) and supplies the console baud ' +
+        'plus reset and flash commands. Call it after bench_ports/bench_devices to learn how to flash or reset the ' +
+        'board at hand. Rules are suggestions only; nothing runs automatically. Without id, only recipes that match a ' +
+        'currently attached serial port are returned.',
+      parameters: {
+        type: 'object', additionalProperties: false,
+        properties: { id: { type: 'string', description: 'return only this recipe id' } },
+      },
+      output: {
+        schema: {
+          type: 'object', additionalProperties: false, required: ['recipes'],
+          properties: {
+            recipes: {
+              type: 'array',
+              items: {
+                type: 'object', additionalProperties: false, required: ['id', 'name', 'baud', 'ports', 'reset', 'flash'],
+                properties: {
+                  id: { type: 'string' }, name: { type: 'string' }, baud: { type: 'integer' },
+                  ports: { type: 'array', items: { type: 'string' } },
+                  reset: { type: 'string' }, flash: { type: 'string' },
+                },
+              },
+            },
+          },
+        },
+        render: (_args, value) => {
+          if (value.recipes.length === 0) return [{ type: 'text', text: 'no matching recipes (check bench.yml or bench_ports)' }]
+          return [{
+            type: 'text',
+            text: value.recipes.map((r) => `${r.id} (${r.name}) @ ${r.baud} baud\n  ports: ${r.ports.join(', ') || '-'}\n  reset: ${r.reset || '-'}\n  flash: ${r.flash || '-'}`).join('\n'),
+          }]
+        },
+      },
+      async execute(args) {
+        const recipes = loadRecipes()
+        const ports = await listPorts().catch(() => [])
+        const result = []
+        for (const recipe of recipes) {
+          const id = String(recipe.id ?? '')
+          if (args.id && args.id !== id) continue
+          const matched = ports.filter((port) => recipeMatches(recipe, port)).map((port) => port.port)
+          if (!args.id && matched.length === 0) continue
+          result.push({
+            id,
+            name: String(recipe.name ?? id),
+            baud: Number(recipe.baud) || 115200,
+            ports: matched,
+            reset: String(recipe.reset ?? ''),
+            flash: String(recipe.flash ?? ''),
+          })
+        }
+        return { recipes: result }
+      },
+    })
+
+    register({
       name: 'bench_serial_open',
       description:
         'Open a serial port and start buffering lines in the background (default 115200 8N1). ' +
@@ -360,18 +480,19 @@ export function apply(ctx) {
       },
       output: {
         schema: {
-          type: 'object', additionalProperties: false, required: ['alias', 'port', 'status', 'lines', 'total', 'matched'],
+          type: 'object', additionalProperties: false, required: ['alias', 'port', 'status', 'lines', 'total', 'matched', 'notables', 'tee'],
           properties: {
             alias: { type: 'string' }, port: { type: 'string' }, status: { type: 'string' },
             lines: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['t', 'text'], properties: { t: { type: 'integer' }, text: { type: 'string' } } } },
             total: { type: 'integer' }, matched: { type: 'integer' },
+            notables: { type: 'integer' }, tee: { type: 'string' },
           },
         },
         render: (_args, v) => {
-          if (v.lines.length === 0) {
-            return [{ type: 'text', text: `${v.alias} (${v.status}): no buffered lines yet (total ${v.total}).` }]
-          }
-          return [{ type: 'text', text: `${v.alias} (${v.status}): ${v.matched} line(s)\n${renderLines(v.lines)}` }]
+          const header = `${v.alias} (${v.status}): ${v.matched} line(s) of ${v.total}`
+          const note = v.notables > 0 ? `\n! ${v.notables} notable line(s) tee'd to ${v.tee}` : ''
+          if (v.lines.length === 0) return [{ type: 'text', text: `${header}${note}` }]
+          return [{ type: 'text', text: `${header}${note}\n${renderLines(v.lines)}` }]
         },
       },
       async execute(args) {
@@ -385,6 +506,7 @@ export function apply(ctx) {
         return {
           alias: session.alias, port: session.port, status: session.status,
           lines: rows.slice(-limit), total: session.total, matched: rows.length,
+          notables: session.notables, tee: session.teeFile,
         }
       },
     })

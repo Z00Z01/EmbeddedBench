@@ -59,6 +59,13 @@
 
 `client.js` 注册到 `conversation.composer.dock`：端口下拉、波特率、连接/断开、最后一行、发送框、跳转完整页；`package.json` 已加 `dsh.client` 与 `./client` 导出。在 asar 安装版中 Client 产物随 Web 构建生成，刷新页面不可见时需重启 DSH 或经 `dev:web` 重建。
 
+## 适配器与触发词（v0.3）
+
+- `bench.yml`：`devices:` 列表，每条规则按 `vid`（或 `vids: "10c4,1a86"`）+ `pid`（`*` 通配）匹配串口，给出 `baud`、`reset`、`flash`。插件内置一个只认该 YAML 子集的小解析器（无第三方依赖），文件每次调用时重读，改完立即生效。
+- `bench_recipes` 工具：不带 `id` 时只返回“当前已接入串口能匹配到”的规则；带 `id` 返回该条。规则只作建议，不自动执行。
+- 实测：COM7（CP210x）命中 `rk3588-console` 与兜底 `serial-console`，115200。
+- 触发词 tee：行内出现 `panic/assert/fail/error/timeout/watchdog/segfault/oops/fatal` 时，追加写入 `%TEMP%\embedded-bench\tee\<alias>.log`，`bench_serial_tail` 返回 `notables` 计数与文件路径。实测发送 `Kernel panic - not syncing: bench tee self-test` 后，tee 文件出现带 ISO 时间戳的同一行。
+
 ## 下一轮
 
 1. `bench.yml` 适配器：VID/PID 自动匹配烧录/复位命令（ST-Link、esptool、rkdeveloptool）。
