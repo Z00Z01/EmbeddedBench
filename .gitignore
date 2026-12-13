@@ -1,3 +1,7 @@
 node_modules/
 *.log
 docs/logs/
+
+# Local bench configuration (paths and adapters for this machine).
+# Copy bench.yml.example to bench.yml to create it.
+bench.yml

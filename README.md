@@ -8,12 +8,47 @@ live in `bench.yml`, not in code.
 
 ## Install
 
+From this repository:
+
+```powershell
+dsh plugin add git+https://github.com/Z00Z01/EmbeddedBench.git
+```
+
+From a local checkout while developing:
+
 ```powershell
 dsh plugin add D:\Code\Codeworks\EmbeddedBench
 # or from the GUI: plugin_manager action=install_bundle target=<abs path>
 ```
 
 Restart DSH when prompted, then check the tools with `bench_ports`.
+
+## Add it to the plugin market
+
+DSH's Discover page reads **plugin indexes** — a JSON file (in a repo or served
+over HTTPS) that lists bundles. This repo ships one at `market/index.json`, so
+you can add the repo itself as an index:
+
+`Settings → Plugins → Discover → Add index` and paste
+
+```text
+git+https://github.com/Z00Z01/EmbeddedBench.git?path=market%2Findex.json
+```
+
+The index pins an exact commit, so installs are reproducible; bumping the
+version means committing the new code, then updating the pinned commit in
+`market/index.json`. The file format is documented in `market/index.json`'s
+sibling notes and validated with `@deepseek-ai/dsh-plugin-market-index`.
+
+## Configuration
+
+`bench.yml` is per-machine and git-ignored. Copy the template once:
+
+```powershell
+Copy-Item bench.yml.example bench.yml
+```
+
+Then keep only the adapters you own; the `settings:` paths are examples.
 
 ## Tools
 
@@ -23,7 +58,7 @@ Restart DSH when prompted, then check the tools with `bench_ports`.
 - `bench_serial_open` / `bench_serial_tail` / `bench_serial_wait` / `bench_serial_cmd` / `bench_serial_script` / `bench_serial_save` / `bench_serial_send` / `bench_serial_close` — background line capture, regex filter, prompt waiting, multi-step scripts, write, log archive
 - `bench_modbus` — decode a Modbus RTU frame (hex) with CRC check and exception text
 - `bench_serial_send` accepts `hex` for raw binary frames (Modbus RTU), `text` for interactive consoles
-- `bench_serial_reset` — pulse RTS to reboot the board and wait for a fresh boot banner (board dependent)
+- `bench_serial_reset` — pulse RTS or DTR (`line`, `invert`, `holdMs`) to reboot the board and wait for a fresh boot banner (board dependent)
 - `bench_reset` — run a bench.yml recipe's reset command (dry-run unless `confirm:true`)
 - `bench_flash` — build a flashing command for esptool/st-flash/rkdeveloptool/dfu-util (dry-run unless `confirm:true`)
 
