@@ -72,6 +72,14 @@
 - `bench_serial_cmd`：一行写入 + 等待合并，`{command:"", expect:"login:"}` 实测 37 ms 命中。
 - `bench.yml` 新增 `settings:` 平铺映射（如 `adb`、`hdc` 绝对路径），`bench_devices` 会把真实存在的配置工具并入 PATH 探测结果；实测 `toolchains: python, adb, hdc`。
 
+## 归档与协议（v0.5）
+
+- `bench_serial_save`：把会话缓冲（全部或末尾 N 行）写成 UTF-8 日志，行首 ISO 时间戳；默认 `%TEMP%\embedded-bench\logs\<alias>-<stamp>.log`，可传 `path`。实测写入 `docs/logs/rk3588-serial.log`（4 行 / 179 B）。`docs/logs/` 已加进 `.gitignore`。
+- `bench_modbus`：解析一条 Modbus RTU 帧（hex），校验 CRC-16/0xA001，输出功能码、寄存器/线圈或异常码。实测：
+  - `01 03 00 00 00 0A C5 CD` → `read 10 register(s) from 0x0000`
+  - `01 83 02 C0 F1` → `exception 2 (illegal data address)`
+  - 篡改 CRC → `CRC mismatch (expected c5 cd)`
+
 ## 下一轮
 
 1. `bench.yml` 适配器：VID/PID 自动匹配烧录/复位命令（ST-Link、esptool、rkdeveloptool）。

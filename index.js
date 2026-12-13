@@ -294,6 +294,73 @@ function renderLines(lines) {
   return lines.map((line) => `[${new Date(line.t).toLocaleTimeString('zh-CN', { hour12: false })}] ${line.text}`).join('\n')
 }
 
+/** Modbus RTU CRC-16 (poly 0xA001, init 0xFFFF), returned as the two wire bytes low-first. */
+function modbusCrc(bytes) {
+  let crc = 0xFFFF
+  for (const byte of bytes) {
+    crc ^= byte
+    for (let i = 0; i < 8; i += 1) crc = crc & 1 ? (crc >> 1) ^ 0xA001 : crc >> 1
+  }
+  return [crc & 0xFF, (crc >> 8) & 0xFF]
+}
+
+const MODBUS_EXCEPTIONS = {
+  1: 'illegal function', 2: 'illegal data address', 3: 'illegal data value',
+  4: 'server device failure', 5: 'acknowledge', 6: 'server device busy',
+  8: 'memory parity error', 10: 'gateway path unavailable', 11: 'gateway target failed to respond',
+}
+
+/** Decode one Modbus RTU frame (hex string) into a one-line human summary. */
+function decodeModbus(hex) {
+  const cleaned = String(hex).replace(/0x/gi, '').replace(/[\s,;:-]/g, '')
+  if (!/^[0-9a-fA-F]+$/.test(cleaned) || cleaned.length < 8 || cleaned.length % 2 !== 0) {
+    return { ok: false, crcOk: false, summary: 'not a hex byte string (need an even number of hex digits, at least 4 bytes)' }
+  }
+  const bytes = []
+  for (let i = 0; i < cleaned.length; i += 2) bytes.push(parseInt(cleaned.slice(i, i + 2), 16))
+  const [lo, hi] = modbusCrc(bytes.slice(0, -2))
+  const crcOk = bytes[bytes.length - 2] === lo && bytes[bytes.length - 1] === hi
+  const slave = bytes[0]
+  const fc = bytes[1]
+  const head = `slave ${slave}, fc 0x${fc.toString(16).padStart(2, '0')}`
+  if (!crcOk) return { ok: false, crcOk: false, summary: `${head}: CRC mismatch (expected ${lo.toString(16)} ${hi.toString(16)})` }
+  if (fc & 0x80) {
+    const code = bytes[2]
+    return { ok: true, crcOk: true, summary: `${head}: exception ${code} (${MODBUS_EXCEPTIONS[code] ?? 'unknown'})` }
+  }
+  const u16 = (i) => (bytes[i] << 8) | bytes[i + 1]
+  if (fc === 3 || fc === 4) {
+    if (bytes.length >= 5 && bytes[2] === bytes.length - 5) {
+      const count = bytes[2] / 2
+      const values = []
+      for (let i = 0; i < count; i += 1) values.push(u16(3 + i * 2))
+      return { ok: true, crcOk: true, summary: `${head}: response, ${count} register(s) = [${values.join(', ')}]` }
+    }
+    const address = u16(2)
+    const quantity = u16(4)
+    return { ok: true, crcOk: true, summary: `${head}: request, read ${quantity} register(s) from 0x${address.toString(16).padStart(4, '0')}` }
+  }
+  if (fc === 1 || fc === 2) {
+    if (bytes.length >= 5 && bytes[2] === bytes.length - 5) {
+      return { ok: true, crcOk: true, summary: `${head}: response, ${bytes[2]} byte(s) of ${fc === 1 ? 'coils' : 'discrete inputs'}` }
+    }
+    return { ok: true, crcOk: true, summary: `${head}: request, read ${u16(4)} ${fc === 1 ? 'coil' : 'discrete input'}(s) from 0x${u16(2).toString(16).padStart(4, '0')}` }
+  }
+  if (fc === 5) {
+    const value = u16(4) === 0xFF00 ? 'ON' : 'OFF'
+    return { ok: true, crcOk: true, summary: `${head}: write coil 0x${u16(2).toString(16).padStart(4, '0')} -> ${value}` }
+  }
+  if (fc === 6) {
+    return { ok: true, crcOk: true, summary: `${head}: write register 0x${u16(2).toString(16).padStart(4, '0')} = ${u16(4)}` }
+  }
+  if (fc === 15 || fc === 16) {
+    const address = u16(2)
+    const quantity = u16(4)
+    return { ok: true, crcOk: true, summary: `${head}: write ${quantity} ${fc === 16 ? 'register(s)' : 'coil(s)'} at 0x${address.toString(16).padStart(4, '0')}` }
+  }
+  return { ok: true, crcOk: true, summary: `${head}: ${bytes.length} bytes, payload ${bytes.slice(2, -2).map((b) => b.toString(16).padStart(2, '0')).join(' ')}` }
+}
+
 export function apply(ctx) {
   const sessions = new Map()
   const spoolRoot = path.join(tmpdir(), `dsh-bench-${process.pid}`)
@@ -631,6 +698,63 @@ export function apply(ctx) {
         const timeoutMs = Math.min(Math.max(Number(args.timeoutMs ?? 15000), 100), 120000)
         const result = await waitFor(session, String(args.expect), timeoutMs)
         return { ...written, matched: result.matched, elapsedMs: result.elapsedMs, line: result.line }
+      },
+    })
+
+    register({
+      name: 'bench_serial_save',
+      description:
+        'Write the buffered lines of an open session (all, or the last N) to a UTF-8 log file with ISO timestamps. ' +
+        'Default path is %TEMP%\\embedded-bench\\logs\\<alias>-<stamp>.log; pass path to override. ' +
+        'Use it to archive a boot log or a crash scene before the 2000-line ring buffer evicts it.',
+      parameters: {
+        type: 'object', additionalProperties: false,
+        properties: {
+          alias: { type: 'string' },
+          path: { type: 'string', description: 'absolute or relative target file; directories are created' },
+          lines: { type: 'integer', minimum: 1, maximum: 2000, description: 'only the last N lines' },
+        },
+      },
+      output: {
+        schema: {
+          type: 'object', additionalProperties: false, required: ['alias', 'path', 'lines', 'bytes'],
+          properties: { alias: { type: 'string' }, path: { type: 'string' }, lines: { type: 'integer' }, bytes: { type: 'integer' } },
+        },
+        render: (_args, v) => [{ type: 'text', text: `saved ${v.lines} line(s) (${v.bytes} bytes) to ${v.path}` }],
+      },
+      async execute(args) {
+        const session = pick(args.alias)
+        const rows = args.lines ? session.lines.slice(-Math.min(Math.max(Number(args.lines), 1), 2000)) : session.lines
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+        const target = args.path
+          ? path.resolve(String(args.path))
+          : path.join(tmpdir(), 'embedded-bench', 'logs', `${sanitize(session.alias)}-${stamp}.log`)
+        const text = rows.map((line) => `[${new Date(line.t).toISOString()}] ${line.text}`).join('\n') + (rows.length ? '\n' : '')
+        mkdirSync(path.dirname(target), { recursive: true })
+        writeFileSync(target, text, 'utf8')
+        return { alias: session.alias, path: target, lines: rows.length, bytes: Buffer.byteLength(text) }
+      },
+    })
+
+    register({
+      name: 'bench_modbus',
+      description:
+        'Decode one Modbus RTU frame given as hex (request, response or exception). Verifies the CRC and reports ' +
+        'function, address, registers/coils or exception code. Use it on a line captured by bench_serial_tail ' +
+        'when the device speaks Modbus instead of text.',
+      parameters: {
+        type: 'object', additionalProperties: false, required: ['frame'],
+        properties: { frame: { type: 'string', description: 'hex bytes, e.g. "01 03 00 00 00 0A C5 CD"' } },
+      },
+      output: {
+        schema: {
+          type: 'object', additionalProperties: false, required: ['ok', 'crcOk', 'summary'],
+          properties: { ok: { type: 'boolean' }, crcOk: { type: 'boolean' }, summary: { type: 'string' } },
+        },
+        render: (_args, v) => [{ type: 'text', text: v.summary }],
+      },
+      async execute(args) {
+        return decodeModbus(args.frame)
       },
     })
 
