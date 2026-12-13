@@ -64,12 +64,19 @@ Then keep only the adapters you own; the `settings:` paths are examples.
 - `bench_ports` — serial ports with USB identity and device type
 - `bench_devices` — ports plus adb/hdc/openocd/esptool/arduino-cli/… on PATH
 - `bench_recipes` — `bench.yml` adapter rules: console baud + reset/flash commands per VID/PID
+- `bench_probe` — identify an unknown board: opens the port (or reuses an open session), sends a newline, captures the first lines and matches `banner` regexes
 - `bench_serial_open` / `bench_serial_tail` / `bench_serial_wait` / `bench_serial_cmd` / `bench_serial_script` / `bench_serial_save` / `bench_serial_send` / `bench_serial_close` — background line capture, regex filter, prompt waiting, multi-step scripts, write, log archive
 - `bench_modbus` — decode a Modbus RTU frame (hex) with CRC check and exception text
 - `bench_serial_send` accepts `hex` for raw binary frames (Modbus RTU), `text` for interactive consoles
 - `bench_serial_reset` — pulse RTS or DTR (`line`, `invert`, `holdMs`) to reboot the board and wait for a fresh boot banner (board dependent)
 - `bench_reset` — run a bench.yml recipe's reset command (dry-run unless `confirm:true`)
 - `bench_flash` — build a flashing command for esptool/st-flash/rkdeveloptool/dfu-util (dry-run unless `confirm:true`)
+
+Sessions survive until closed, but a detached adapter is detected: when the serial
+process exits, `bench_serial_tail` reports `closed` with the reason, `bench_serial_wait`
+returns immediately instead of timing out, and `bench_serial_send` fails with a message
+telling you to reopen. Reopening the same alias rebuilds the reader; pass
+`retries` to `bench_serial_open` when the adapter is still re-enumerating.
 
 `bench_serial_tail` also reports `notable` lines (panic/assert/fail/error/timeout/…); those are appended to `%TEMP%\embedded-bench\tee\<alias>.log` so a crash trail survives the 2000-line ring buffer.
 

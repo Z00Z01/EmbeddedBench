@@ -267,7 +267,11 @@ function makeSession(alias, port, baud, spoolDir) {
   child.on('error', (error) => { session.status = 'error'; session.error = String(error.message) })
   child.on('close', (code) => {
     if (session.status !== 'error') session.status = code === 0 ? 'closed' : 'error'
-    if (session.status === 'closed') session.error = session.error || `serial process exited (${code})`
+    const reason = session.error || `serial process exited (${code})`
+    session.error = reason
+    // Nobody can match a line once the reader is gone; resolve pending waits
+    // instead of leaving them to burn their full timeout.
+    for (const waiter of session.waiters) waiter.settle({ matched: false, line: { t: 0, text: '' } })
   })
 
   return session
@@ -294,6 +298,10 @@ function queueWrite(session, text, appendNewline = true) {
 /** Queue raw bytes (hex frames, binary protocols) through the same handle. */
 function queueBytes(session, bytes) {
   if (!bytes || bytes.length === 0) throw new Error('nothing to send')
+  if (session.status === 'closed' || session.status === 'error') {
+    throw new Error(`session "${session.alias}" is ${session.status} (${session.error || 'port detached'}); ` +
+      `reopen it with bench_serial_open {alias:"${session.alias}", port:"${session.port}"}`)
+  }
   sendFile(session.spoolDir, bytes)
   return { alias: session.alias, port: session.port, bytes: bytes.length }
 }
@@ -464,26 +472,42 @@ export function apply(ctx) {
     const baud = Number(args.baud ?? 115200)
     if (!Number.isInteger(baud) || baud < 300 || baud > 4000000) throw new Error('baud must be an integer between 300 and 4000000')
     const alias = (args.alias && String(args.alias).trim()) || port
-    if (sessions.has(alias)) {
-      const existing = sessions.get(alias)
-      if (existing.port === port) return { alias, port, baud, status: existing.status, reopened: false }
-      closeSession(existing)
-    }
-    const spoolDir = path.join(spoolRoot, sanitize(alias))
-    rmSync(spoolDir, { recursive: true, force: true })
-    mkdirSync(spoolDir, { recursive: true })
-    const session = makeSession(alias, port, baud, spoolDir)
-    sessions.set(alias, session)
-    const deadline = now() + 6000
-    while (session.status === 'starting' && now() < deadline) {
-      await new Promise((r) => setTimeout(r, 100))
-    }
-    if (session.status === 'error') {
+    const retries = Math.max(0, Math.min(10, Number(args.retries ?? 0) | 0))
+    const attempts = retries + 1
+
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      if (sessions.has(alias)) {
+        const existing = sessions.get(alias)
+        if (existing.status === 'closed' || existing.status === 'error') {
+          // The reader died (unplugged, board reset, port taken); rebuild it.
+          closeSession(existing)
+        } else if (existing.port === port) {
+          return { alias, port, baud, status: existing.status, reopened: false, attempt }
+        } else {
+          closeSession(existing)
+        }
+      }
+      const spoolDir = path.join(spoolRoot, sanitize(alias))
+      rmSync(spoolDir, { recursive: true, force: true })
+      mkdirSync(spoolDir, { recursive: true })
+      const session = makeSession(alias, port, baud, spoolDir)
+      sessions.set(alias, session)
+      const deadline = now() + 6000
+      while (session.status === 'starting' && now() < deadline) {
+        await new Promise((r) => setTimeout(r, 100))
+      }
+      if (session.status !== 'error') {
+        return { alias, port, baud, status: session.status, reopened: true, attempt }
+      }
       const message = session.error || 'failed to open port'
       closeSession(session)
-      throw new Error(message)
+      if (attempt + 1 < attempts) {
+        await new Promise((r) => setTimeout(r, 500))
+        continue
+      }
+      throw new Error(retries > 0 ? `${message} (after ${attempts} attempts)` : message)
     }
-    return { alias, port, baud, status: session.status, reopened: true }
+    throw new Error('failed to open port')
   }
 
   const disposers = []
@@ -594,7 +618,7 @@ export function apply(ctx) {
                 properties: {
                   id: { type: 'string' }, name: { type: 'string' }, baud: { type: 'integer' },
                   ports: { type: 'array', items: { type: 'string' } },
-                  reset: { type: 'string' }, flash: { type: 'string' },
+                  reset: { type: 'string' }, flash: { type: 'string' }, banner: { type: 'string' },
                 },
               },
             },
@@ -606,7 +630,7 @@ export function apply(ctx) {
           if (value.recipes.length === 0) return [{ type: 'text', text: `no matching recipes (check bench.yml or bench_ports)${warn}` }]
           return [{
             type: 'text',
-            text: value.recipes.map((r) => `${r.id} (${r.name}) @ ${r.baud} baud\n  ports: ${r.ports.join(', ') || '-'}\n  reset: ${r.reset || '-'}\n  flash: ${r.flash || '-'}`).join('\n') + warn,
+            text: value.recipes.map((r) => `${r.id} (${r.name}) @ ${r.baud} baud\n  ports: ${r.ports.join(', ') || '-'}\n  reset: ${r.reset || '-'}\n  flash: ${r.flash || '-'}${r.banner ? `\n  banner: ${r.banner}` : ''}`).join('\n') + warn,
           }]
         },
       },
@@ -626,6 +650,7 @@ export function apply(ctx) {
             ports: matched,
             reset: String(recipe.reset ?? ''),
             flash: String(recipe.flash ?? ''),
+            banner: String(recipe.banner ?? ''),
           })
         }
         return { recipes: result, warning: loadBench().warning }
@@ -644,12 +669,13 @@ export function apply(ctx) {
           port: { type: 'string', description: 'COM5 or /dev/ttyUSB0' },
           baud: { type: 'integer', minimum: 300, maximum: 4000000, default: 115200 },
           alias: { type: 'string', description: 'short name for later calls, defaults to the port name' },
+          retries: { type: 'integer', minimum: 0, maximum: 10, default: 0, description: 'retry attempts when the port is not ready yet (adapter re-enumerating)' },
         },
       },
       output: {
         schema: {
           type: 'object', additionalProperties: false, required: ['alias', 'port', 'baud', 'status', 'reopened'],
-          properties: { alias: { type: 'string' }, port: { type: 'string' }, baud: { type: 'integer' }, status: { type: 'string' }, reopened: { type: 'boolean' } },
+          properties: { alias: { type: 'string' }, port: { type: 'string' }, baud: { type: 'integer' }, status: { type: 'string' }, reopened: { type: 'boolean' }, attempt: { type: 'integer' } },
         },
         render: (_args, v) => [{ type: 'text', text: `${v.alias}: ${v.port} @ ${v.baud} - ${v.status}` }],
       },
@@ -677,6 +703,7 @@ export function apply(ctx) {
           type: 'object', additionalProperties: false, required: ['alias', 'port', 'status', 'lines', 'total', 'matched', 'notables', 'tee'],
           properties: {
             alias: { type: 'string' }, port: { type: 'string' }, status: { type: 'string' },
+            error: { type: 'string' },
             lines: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['t', 'text'], properties: { t: { type: 'integer' }, text: { type: 'string' } } } },
             total: { type: 'integer' }, matched: { type: 'integer' },
             notables: { type: 'integer' }, tee: { type: 'string' },
@@ -685,8 +712,9 @@ export function apply(ctx) {
         render: (_args, v) => {
           const header = `${v.alias} (${v.status}): ${v.matched} line(s) of ${v.total}`
           const note = v.notables > 0 ? `\n! ${v.notables} notable line(s) tee'd to ${v.tee}` : ''
-          if (v.lines.length === 0) return [{ type: 'text', text: `${header}${note}` }]
-          return [{ type: 'text', text: `${header}${note}\n${renderLines(v.lines)}` }]
+          const dead = v.error && v.status !== 'open' ? `\n! ${v.error} - reopen with bench_serial_open` : ''
+          if (v.lines.length === 0) return [{ type: 'text', text: `${header}${note}${dead}` }]
+          return [{ type: 'text', text: `${header}${note}${dead}\n${renderLines(v.lines)}` }]
         },
       },
       async execute(args) {
@@ -699,6 +727,7 @@ export function apply(ctx) {
         }
         return {
           alias: session.alias, port: session.port, status: session.status,
+          error: session.error,
           lines: rows.slice(-limit), total: session.total, matched: rows.length,
           notables: session.notables, tee: session.teeFile,
         }
@@ -818,6 +847,71 @@ export function apply(ctx) {
         mkdirSync(path.dirname(target), { recursive: true })
         writeFileSync(target, text, 'utf8')
         return { alias: session.alias, path: target, lines: rows.length, bytes: Buffer.byteLength(text) }
+      },
+    })
+
+    register({
+      name: 'bench_probe',
+      description:
+        'Identify an unknown board by talking to it: reuses an open session on that port or opens it temporarily, ' +
+        'sends a newline, captures the first lines and matches bench.yml `banner` regexes. ' +
+        'Closes sessions it opened unless keep is true.',
+      parameters: {
+        type: 'object', additionalProperties: false, required: ['port'],
+        properties: {
+          port: { type: 'string' },
+          bauds: { type: 'array', items: { type: 'integer', minimum: 300, maximum: 4000000 }, maxItems: 6 },
+          waitMs: { type: 'integer', minimum: 100, maximum: 10000, default: 900 },
+          keep: { type: 'boolean', default: false },
+        },
+      },
+      output: {
+        schema: {
+          type: 'object', additionalProperties: false, required: ['port', 'results', 'matches'],
+          properties: {
+            port: { type: 'string' },
+            results: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['baud', 'lines'], properties: { baud: { type: 'integer' }, lines: { type: 'array', items: { type: 'string' } } } } },
+            matches: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['baud', 'id', 'name'], properties: { baud: { type: 'integer' }, id: { type: 'string' }, name: { type: 'string' } } } },
+          },
+        },
+        render: (_args, v) => {
+          const body = v.results.map((r) => `@${r.baud}:\n${r.lines.length ? r.lines.map((line) => '  ' + line).join('\n') : '  (silent)'}`).join('\n')
+          const hit = v.matches.map((m) => `${m.id} (${m.name}) @${m.baud}`)
+          return [{ type: 'text', text: `${v.port}\n${body}${hit.length ? `\nmatch: ${hit.join('; ')}` : ''}` }]
+        },
+      },
+      async execute(args) {
+        const port = String(args.port ?? '').trim()
+        if (!PORT_RE.test(port)) throw new Error(`invalid port "${port}"; expected COM3 or /dev/ttyUSB0`)
+        const bauds = (Array.isArray(args.bauds) && args.bauds.length ? args.bauds : [115200]).map((b) => Number(b))
+        const waitMs = Math.min(Math.max(Number(args.waitMs ?? 900), 100), 10000)
+        const recipes = loadBench().devices.filter((device) => device.banner)
+        const results = []
+        const matches = []
+        const reused = [...sessions.values()].find((s) => s.port === port && s.status === 'open')
+        for (const baud of bauds) {
+          let session = reused && reused.baud === baud ? reused : null
+          const opened = !session
+          if (!session) {
+            const alias = `probe-${baud}`
+            await open({ port, baud, alias })
+            session = sessions.get(alias)
+          }
+          const from = session.lines.length
+          try { queueWrite(session, '') } catch { /* closed between calls */ }
+          await waitFor(session, '.', waitMs, from)
+          const lines = session.lines.slice(from).slice(-8).map((line) => line.text)
+          for (const recipe of recipes) {
+            let re
+            try { re = new RegExp(String(recipe.banner), 'i') } catch { continue }
+            if (lines.some((line) => re.test(line))) {
+              matches.push({ baud, id: String(recipe.id), name: String(recipe.name ?? recipe.id) })
+            }
+          }
+          results.push({ baud, lines })
+          if (opened && !args.keep) closeSession(session)
+        }
+        return { port, results, matches }
       },
     })
 

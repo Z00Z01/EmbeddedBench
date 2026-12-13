@@ -10,6 +10,8 @@
 #   serial   optional substring of the adapter's USB serial number
 #   location optional substring of its USB location (e.g. Port_#0003.Hub_#0002)
 #            serial/location tell two identical adapters apart (see bench_ports).
+#   banner   optional regex matched by bench_probe against captured lines, to
+#            name a board that shares its USB id with others (e.g. 'rst:0x|LabGuard')
 #   name     free text shown by bench_recipes
 #   baud     recommended console baud for bench_serial_open
 #   reset    shell command run by bench_reset {id, confirm:true}
@@ -58,6 +60,8 @@ devices:
     vids: '1A86'
     name: 'CH9102 USB-UART (ESP32 dev board console)'
     baud: 115200
+    # Banner seen after reset; bench_probe matches it to tell two boards apart.
+    banner: 'rst:0x|ets [A-Z][a-z]{2} '
     reset: 'esptool --port {port} run'
 
   # ST-Link V2 — flashing is st-flash, reset usually via the probe, not a UART line.
