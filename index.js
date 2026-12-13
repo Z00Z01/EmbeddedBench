@@ -759,6 +759,80 @@ export function apply(ctx) {
     })
 
     register({
+      name: 'bench_serial_script',
+      description:
+        'Run a short sequence of writes and waits on an open session: each step sends text and optionally waits ' +
+        'for a regex before the next step (login prompts, shell commands, U-Boot steps). Stops at the first ' +
+        'timeout unless continueOnTimeout is true. dryRun returns the plan without writing to the port.',
+      parameters: {
+        type: 'object', additionalProperties: false, required: ['steps'],
+        properties: {
+          alias: { type: 'string' },
+          steps: {
+            type: 'array', minItems: 1, maxItems: 25,
+            items: {
+              type: 'object', additionalProperties: false, required: ['text'],
+              properties: {
+                text: { type: 'string' },
+                expect: { type: 'string', description: 'regex to wait for after sending' },
+                timeoutMs: { type: 'integer', minimum: 100, maximum: 120000, default: 15000 },
+              },
+            },
+          },
+          continueOnTimeout: { type: 'boolean', default: false },
+          dryRun: { type: 'boolean', default: false },
+        },
+      },
+      output: {
+        schema: {
+          type: 'object', additionalProperties: false, required: ['alias', 'port', 'steps', 'completed', 'dryRun'],
+          properties: {
+            alias: { type: 'string' }, port: { type: 'string' }, completed: { type: 'boolean' }, dryRun: { type: 'boolean' },
+            steps: {
+              type: 'array',
+              items: {
+                type: 'object', additionalProperties: false, required: ['index', 'text', 'sent', 'matched', 'elapsedMs', 'line'],
+                properties: {
+                  index: { type: 'integer' }, text: { type: 'string' }, sent: { type: 'boolean' },
+                  matched: { type: 'boolean' }, elapsedMs: { type: 'integer' },
+                  line: { type: 'object', additionalProperties: false, required: ['t', 'text'], properties: { t: { type: 'integer' }, text: { type: 'string' } } },
+                },
+              },
+            },
+          },
+        },
+        render: (_args, v) => [{
+          type: 'text',
+          text: (v.dryRun ? '[dry-run] ' : '') + v.steps.map((step) => {
+            const state = !step.sent ? 'planned' : step.matched ? `ok ${step.elapsedMs} ms` : 'timeout'
+            return `${step.index}. ${JSON.stringify(step.text)} -> ${state}${step.line.text ? `: ${step.line.text}` : ''}`
+          }).join('\n') + `\ncompleted: ${v.completed}`,
+        }],
+      },
+      async execute(args) {
+        const session = pick(args.alias)
+        const results = []
+        let completed = true
+        for (const [index, step] of args.steps.entries()) {
+          if (args.dryRun) {
+            results.push({ index: index + 1, text: String(step.text), sent: false, matched: false, elapsedMs: 0, line: { t: 0, text: '' } })
+            continue
+          }
+          const written = queueWrite(session, String(step.text), true)
+          if (!step.expect) {
+            results.push({ index: index + 1, text: String(step.text), sent: written.bytes > 0, matched: false, elapsedMs: 0, line: { t: 0, text: '' } })
+            continue
+          }
+          const timeoutMs = Math.min(Math.max(Number(step.timeoutMs ?? 15000), 100), 120000)
+          const waited = await waitFor(session, String(step.expect), timeoutMs)
+          results.push({ index: index + 1, text: String(step.text), sent: true, matched: waited.matched, elapsedMs: waited.elapsedMs, line: waited.line })
+          if (!waited.matched) { completed = false; if (!args.continueOnTimeout) break }
+        }
+        return { alias: session.alias, port: session.port, steps: results, completed, dryRun: Boolean(args.dryRun) }
+      },
+    })
+
+    register({
       name: 'bench_serial_send',
       description:
         'Write text to an open serial session (UTF-8). appendNewline defaults to true, which is what ' +

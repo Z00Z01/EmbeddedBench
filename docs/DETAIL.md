@@ -80,6 +80,15 @@
   - `01 83 02 C0 F1` → `exception 2 (illegal data address)`
   - 篡改 CRC → `CRC mismatch (expected c5 cd)`
 
+## 多步脚本（v0.6）
+
+- `bench_serial_script`：按顺序执行 `{text, expect, timeoutMs}`，每步写完等正则命中再进入下一步；首次超时即停（`completed:false`），`continueOnTimeout` 可降级为继续；`dryRun` 只列计划不写串口。
+- 实测（COM7 / rk3588）：
+  - dryRun 两步 → `planned / planned, completed: true`
+  - 单步等 `login:` → `ok 38 ms`
+  - 首步等 `NoSuchPatternXYZ`（300 ms）→ `timeout, completed: false`，第二步未执行（安全停止）
+- 用途：登录序列、`root`+口令、U-Boot 多级菜单、进 shell 后连跑几条命令；失败即停，避免把后续命令灌进错误状态。
+
 ## 下一轮
 
 1. `bench.yml` 适配器：VID/PID 自动匹配烧录/复位命令（ST-Link、esptool、rkdeveloptool）。

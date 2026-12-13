@@ -17,7 +17,7 @@ Restart DSH when prompted, then check the tools with `bench_ports`.
 - `bench_ports` — serial ports with USB identity and device type
 - `bench_devices` — ports plus adb/hdc/openocd/esptool/arduino-cli/… on PATH
 - `bench_recipes` — `bench.yml` adapter rules: console baud + reset/flash commands per VID/PID
-- `bench_serial_open` / `bench_serial_tail` / `bench_serial_wait` / `bench_serial_cmd` / `bench_serial_save` / `bench_serial_send` / `bench_serial_close` — background line capture, regex filter, prompt waiting, write, log archive
+- `bench_serial_open` / `bench_serial_tail` / `bench_serial_wait` / `bench_serial_cmd` / `bench_serial_script` / `bench_serial_save` / `bench_serial_send` / `bench_serial_close` — background line capture, regex filter, prompt waiting, multi-step scripts, write, log archive
 - `bench_modbus` — decode a Modbus RTU frame (hex) with CRC check and exception text
 
 `bench_serial_tail` also reports `notable` lines (panic/assert/fail/error/timeout/…); those are appended to `%TEMP%\embedded-bench\tee\<alias>.log` so a crash trail survives the 2000-line ring buffer.
