@@ -80,8 +80,8 @@ function parseBenchYml(text) {
     if (!body || body.startsWith('#')) continue
     const indent = raw.match(/^\s*/)[0].length
     if (indent === 0 && body.endsWith(':')) {
+      if (current) { devices.push(current); current = null }
       section = body.slice(0, -1).trim()
-      current = null
       continue
     }
     if (section === 'settings') {
@@ -109,10 +109,27 @@ function parseBenchYml(text) {
 
 /** bench.yml rules, read once per call so operators can edit it live. */
 function loadBench() {
+  const file = path.join(HERE, 'bench.yml')
+  let text
   try {
-    return parseBenchYml(readFileSync(path.join(HERE, 'bench.yml'), 'utf8'))
-  } catch {
-    return { devices: [], settings: {} }
+    text = readFileSync(file, 'utf8')
+  } catch (error) {
+    if (error.code === 'ENOENT') return { devices: [], settings: {}, warning: '' }
+    const warning = `bench.yml unreadable: ${error.message}`
+    console.warn(`[embedded-bench] ${warning}`)
+    return { devices: [], settings: {}, warning }
+  }
+  try {
+    const parsed = parseBenchYml(text)
+    const kept = parsed.devices.filter((device) => String(device.id ?? '').trim())
+    const dropped = parsed.devices.length - kept.length
+    if (dropped > 0) console.warn(`[embedded-bench] bench.yml: ${dropped} device(s) without an id were ignored`)
+    const warning = dropped > 0 ? `${dropped} device(s) without an id were ignored` : ''
+    return { devices: kept, settings: parsed.settings, warning }
+  } catch (error) {
+    const warning = `bench.yml parse failed: ${error.message}`
+    console.warn(`[embedded-bench] ${warning}`)
+    return { devices: [], settings: {}, warning }
   }
 }
 
@@ -121,9 +138,11 @@ function recipeMatches(recipe, port) {
   const pid = String(recipe.pid ?? '*').toUpperCase()
   const portVid = String(port.vid ?? '').toUpperCase()
   const portPid = String(port.pid ?? '').toUpperCase()
-  if (!portVid) return vids.includes('*')
-  if (!vids.includes('*') && !vids.includes(portVid)) return false
-  return pid === '*' || pid === portPid
+  const vidOk = portVid ? (vids.includes('*') || vids.includes(portVid)) : vids.includes('*')
+  const pidOk = pid === '*' || pid === portPid
+  const serialOk = !recipe.serial || String(port.serial ?? '').toLowerCase().includes(String(recipe.serial).toLowerCase())
+  const locationOk = !recipe.location || String(port.location ?? '').toLowerCase().includes(String(recipe.location).toLowerCase())
+  return vidOk && pidOk && serialOk && locationOk
 }
 
 function runPowerShell(script, args, { timeoutMs = 15000 } = {}) {
@@ -157,13 +176,15 @@ function runPowerShell(script, args, { timeoutMs = 15000 } = {}) {
   })
 }
 
-async function listPorts() {
+const PORTS_TTL_MS = 1500
+let portsCache = null
+
+async function listPorts({ fresh = false } = {}) {
+  if (!fresh && portsCache && Date.now() - portsCache.at < PORTS_TTL_MS) return portsCache.rows
   const stdout = await runPowerShell(PORTS_SCRIPT, [], { timeoutMs: 20000 })
   const text = stdout.trim()
-  if (!text) return []
-  const parsed = JSON.parse(text)
-  const rows = Array.isArray(parsed) ? parsed : [parsed]
-  return rows
+  const parsed = text ? JSON.parse(text) : []
+  const rows = (Array.isArray(parsed) ? parsed : [parsed])
     .filter((row) => row && typeof row.port === 'string' && row.port.length > 0)
     .map((row) => ({
       port: row.port,
@@ -171,8 +192,12 @@ async function listPorts() {
       manufacturer: typeof row.manufacturer === 'string' ? row.manufacturer : '',
       vid: row.vid ?? '',
       pid: row.pid ?? '',
+      serial: typeof row.serial === 'string' ? row.serial : '',
+      location: typeof row.location === 'string' ? row.location : '',
       type: deviceType(row.vid, row.pid, row.device),
     }))
+  portsCache = { at: Date.now(), rows }
+  return rows
 }
 
 async function detectTools() {
@@ -486,6 +511,7 @@ export function apply(ctx) {
                 properties: {
                   port: { type: 'string' }, device: { type: 'string' }, manufacturer: { type: 'string' },
                   vid: { type: 'string' }, pid: { type: 'string' }, type: { type: 'string' },
+                  serial: { type: 'string' }, location: { type: 'string' },
                 },
               },
             },
@@ -493,7 +519,12 @@ export function apply(ctx) {
         },
         render: (_args, value) => {
           if (value.ports.length === 0) return [{ type: 'text', text: 'No serial ports detected.' }]
-          const lines = value.ports.map((p) => `${p.port}\t${p.type}\t${p.device}`)
+          const lines = value.ports.map((p) => {
+            const tags = []
+            if (p.serial) tags.push(`sn:${p.serial}`)
+            if (p.location) tags.push(`loc:${p.location}`)
+            return `${p.port}\t${p.type}\t${p.device}${tags.length ? `\t${tags.join(' ')}` : ''}`
+          })
           return [{ type: 'text', text: lines.join('\n') }]
         },
       },
@@ -567,13 +598,15 @@ export function apply(ctx) {
                 },
               },
             },
+            warning: { type: 'string' },
           },
         },
         render: (_args, value) => {
-          if (value.recipes.length === 0) return [{ type: 'text', text: 'no matching recipes (check bench.yml or bench_ports)' }]
+          const warn = value.warning ? `\n[bench.yml] ${value.warning}` : ''
+          if (value.recipes.length === 0) return [{ type: 'text', text: `no matching recipes (check bench.yml or bench_ports)${warn}` }]
           return [{
             type: 'text',
-            text: value.recipes.map((r) => `${r.id} (${r.name}) @ ${r.baud} baud\n  ports: ${r.ports.join(', ') || '-'}\n  reset: ${r.reset || '-'}\n  flash: ${r.flash || '-'}`).join('\n'),
+            text: value.recipes.map((r) => `${r.id} (${r.name}) @ ${r.baud} baud\n  ports: ${r.ports.join(', ') || '-'}\n  reset: ${r.reset || '-'}\n  flash: ${r.flash || '-'}`).join('\n') + warn,
           }]
         },
       },
@@ -595,7 +628,7 @@ export function apply(ctx) {
             flash: String(recipe.flash ?? ''),
           })
         }
-        return { recipes: result }
+        return { recipes: result, warning: loadBench().warning }
       },
     })
 
@@ -1206,3 +1239,5 @@ export function apply(ctx) {
 }
 
 
+/** Exported for the unit tests only; the runtime surface is the Cordis plugin above. */
+export const internals = { parseBenchYml, deviceType, recipeMatches, modbusCrc, decodeModbus, listPorts }

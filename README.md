@@ -83,13 +83,37 @@ Nothing in `index.js` is board specific; differences are data in `bench.yml` plu
 
 | Difference | Where |
 | --- | --- |
-| USB identity → board name / baud / reset / flash hint | `bench.yml` `devices:` (VID/PID/vids matching) |
+| USB identity → board name / baud / reset / flash hint | `bench.yml` `devices:` (`vid`/`pid`, `vids`, optional `serial`/`location`) |
 | Tool paths (adb/hdc/…) | `bench.yml` `settings:` — merged into `bench_devices` and prepended to PATH |
 | Reset method | `bench_serial_reset` `line` (rts/dtr), `invert`, `holdMs`; or `bench_reset` running the recipe's `reset` command (adb reboot, openocd, esptool run…) |
 | Flashing | `bench_flash` tools + `extraArgs`; a recipe's `flash` string is a suggestion only |
 | Serial parameters | `bench_serial_open` `port`/`baud`; `bench_recipes` gives the recommended baud |
 
 Adding a board = one `bench.yml` rule plus the right tool arguments. No code change.
+
+### How a port is identified
+
+`bench_ports` builds each row from the Windows USB enumeration registry, not from
+the COM number:
+
+1. `VID_xxxx&PID_yyyy` under `HKLM\SYSTEM\CurrentControlSet\Enum\USB` gives
+   vendor/product, and the adapter's driver instance gives its `PortName`.
+2. The instance key is the closest thing to "this exact dongle": adapters with a
+   burned-in serial use it as the key, cheap clones use a port-path key such as
+   `6&2a3d4b5&0&0000`.
+3. Rows therefore carry `serial` (stable across sockets) and `location` (stable
+   only while the cable stays in the same socket), and recipes may narrow on
+   either before falling back to VID/PID.
+
+Consequences worth knowing:
+
+- Two identical CH340s have identical VID/PID; use `serial:` to pin one, or the
+  recipe will list both ports.
+- Virtual ports (motherboard COM1, Bluetooth SPP) have no USB identity and match
+  only `vids: '*'`.
+- A vendor that ships one VID/PID for several boards (common with ESP32 modules)
+  cannot be told apart at USB level; identify those by their boot banner instead
+  (`bench_serial_open` + `bench_serial_tail`).
 
 ## Operator page
 
@@ -110,3 +134,14 @@ JSON API (same origin, no auth, local only):
 See [docs/DETAIL.md](docs/DETAIL.md). Serial I/O runs through a PowerShell
 child process (no native module), and writes go through a spool directory so a
 single exclusive handle is enough.
+
+## Tests
+
+```powershell
+node --test test/*.test.mjs
+```
+
+The suite covers the `bench.yml` parser (including the "device before
+`settings:`" case), adapter matching (`vid`/`vids`/`serial`/`location`/wildcard),
+and Modbus CRC + frame decoding. CI runs the same command on Node 20. The
+Windows-only serial paths are exercised manually against a board.

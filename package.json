@@ -35,6 +35,9 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
   "files": [
     "index.js",
     "client.js",
@@ -42,6 +45,7 @@
     "bench.yml.example",
     "scripts",
     "page.html",
+    "test",
     "locale/*.json",
     "docs",
     "icon.svg",

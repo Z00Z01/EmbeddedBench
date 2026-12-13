@@ -7,6 +7,9 @@
 # Field reference (all keys except id/vids/name are optional):
 #   id       stable identifier used by bench_reset {id}
 #   vid/pid  match one USB id; `vids` matches a comma separated list, '*' = any
+#   serial   optional substring of the adapter's USB serial number
+#   location optional substring of its USB location (e.g. Port_#0003.Hub_#0002)
+#            serial/location tell two identical adapters apart (see bench_ports).
 #   name     free text shown by bench_recipes
 #   baud     recommended console baud for bench_serial_open
 #   reset    shell command run by bench_reset {id, confirm:true}
@@ -37,6 +40,15 @@ devices:
     pid: '7523'
     vids: '1A86'
     name: 'CH340 USB-UART (STM32/ESP32 dev boards)'
+    baud: 115200
+
+  # Two identical CH340 dongles? Pin one by serial (bench_ports prints sn:...);
+  # otherwise both rules match both ports and the matched COM is ambiguous.
+  - id: ch340-bench-a
+    vid: '1A86'
+    pid: '7523'
+    serial: 'A50285BI'
+    name: 'CH340 #A (fixed serial)'
     baud: 115200
     reset: 'esptool --port {port} run'
 
