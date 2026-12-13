@@ -1,0 +1,73 @@
+# bench.yml.example — adapter rules shipped as a template.
+#
+# Copy what you need into bench.yml and delete the rest. Nothing here is
+# required by the plugin: with an empty bench.yml everything still works,
+# you just lose the VID/PID → baud/reset hints.
+#
+# Field reference (all keys except id/vids/name are optional):
+#   id       stable identifier used by bench_reset {id}
+#   vid/pid  match one USB id; `vids` matches a comma separated list, '*' = any
+#   name     free text shown by bench_recipes
+#   baud     recommended console baud for bench_serial_open
+#   reset    shell command run by bench_reset {id, confirm:true}
+#            (adb reboot / openocd -f x.cfg / esptool --port {port} run / ...)
+#   flash    suggested command text; bench_flash builds the real one from its args
+#
+# Discover VID/PID with bench_ports: it prints vid, pid and a device type line
+# for every attached adapter.
+#
+# Keyboard/console wiring is board specific, so reset polarity/pulse width is a
+# tool argument (bench_serial_reset line/invert/holdMs), not a recipe field.
+
+devices:
+  # CP210x bridge — ELF/RK3588 boards often use it as the debug UART.
+  - id: rk3588-console
+    vid: '10C4'
+    pid: 'EA60'
+    vids: '10C4'
+    name: 'CP210x USB-UART (RK3588 / ELF2 console)'
+    baud: 115200
+    reset: 'adb reboot'
+
+  # CH340 / CH9102 — the usual ESP32 and budget STM32 dev-board bridges.
+  - id: ch340-uart
+    vid: '1A86'
+    pid: '7523'
+    vids: '1A86'
+    name: 'CH340 USB-UART (STM32/ESP32 dev boards)'
+    baud: 115200
+    reset: 'esptool --port {port} run'
+
+  - id: esp32-ch9102
+    vid: '1A86'
+    pid: '55D4'
+    vids: '1A86'
+    name: 'CH9102 USB-UART (ESP32 dev board console)'
+    baud: 115200
+    reset: 'esptool --port {port} run'
+
+  # ST-Link V2 — flashing is st-flash, reset usually via the probe, not a UART line.
+  - id: stlink
+    vid: '0483'
+    pid: '3748'
+    vids: '0483'
+    name: 'ST-Link V2 (STM32 SWD)'
+    baud: 115200
+    reset: 'st-flash reset'
+
+  # USB-JTAG/Serial of newer ESP32-S3 boards.
+  - id: esp32-s3-jtag
+    vid: '303A'
+    pid: '1001'
+    vids: '303A'
+    name: 'ESP32-S3 USB-JTAG/Serial'
+    baud: 115200
+    reset: 'esptool --port {port} run'
+
+  # Last resort: any other USB-UART, still listed with the default baud.
+  - id: serial-console
+    vid: '*'
+    pid: '*'
+    vids: '*'
+    name: 'Generic USB-UART console'
+    baud: 115200

@@ -141,6 +141,12 @@
 - 实测（ESP32，COM8）：JSON 协议复位仍约 183 ms 拿到新 `rst:0x1 …` 横幅。
 - `bench.yml` 注释标明 `settings` 是本机路径示例，换机器只改这里；README 增补「适配新板卡（不写代码）」表。
 
+## 模板拆分（v1.4）
+
+- `bench.yml.example`：六种通用适配器（CP210x / CH340 / CH9102 / ST-Link / ESP32-S3 USB-JTAG / 兜底）+ 字段说明；空 `bench.yml` 也能用，只是没有提示。
+- 实际 `bench.yml` 只留本机三块：`rk3588-console`(10C4:EA60)、`esp32`(1A86:55D4)、`ch340-uart`(1A86:7523)、`serial-console` 兜底；ESP32 不写 `reset`，复位交给 `bench_serial_reset` 拉 RTS。
+- 校验：`bench_recipes` 对 COM7/COM8 分别命中 `rk3588-console`、`esp32`，兜底同时覆盖两者。
+
 ## 下一轮
 
 1. `bench.yml` 适配器：VID/PID 自动匹配烧录/复位命令（ST-Link、esptool、rkdeveloptool）。

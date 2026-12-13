@@ -28,6 +28,10 @@ Restart DSH when prompted, then check the tools with `bench_ports`.
 
 ## Adapter model (keep board quirks out of code)
 
+`bench.yml` holds this machine's rules; `bench.yml.example` is the template with
+six common adapters (CP210x, CH340, CH9102, ST-Link, ESP32-S3 USB-JTAG, generic)
+and the field reference. Copy the entries you need.
+
 Nothing in `index.js` is board specific; differences are data in `bench.yml` plus tool arguments:
 
 | Difference | Where |
