@@ -99,6 +99,14 @@ window.__ModuleLoader__.load({
       const [pos, setPos] = useState(loadPos)
       const dragging = useRef(false)
 
+      // A position saved on a wide window can land outside a narrower one; clamp on mount and resize.
+      useEffect(() => {
+        const fit = () => setPos((current) => (current ? clampPos(current.x, current.y, 240, 40) : current))
+        fit()
+        window.addEventListener('resize', fit)
+        return () => window.removeEventListener('resize', fit)
+      }, [])
+
       useEffect(() => {
         let alive = true
         const tick = async () => {
