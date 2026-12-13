@@ -91,7 +91,11 @@ window.__ModuleLoader__.load({
         : (open ? '等待数据…' : '未连接')
 
       return h('div', {
-        style: { display: 'flex', flexDirection: 'column', gap: 6, padding: '2px 2px 6px', fontSize: 12, color: 'inherit' },
+        style: {
+          display: 'flex', flexDirection: 'column', gap: 6, padding: '6px 2px 4px',
+          width: '100%', alignSelf: 'stretch', boxSizing: 'border-box',
+          fontSize: 12, color: 'inherit',
+        },
       },
       h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
         h('span', { style: dot(open), title: open ? '已连接' : '未连接' }),
