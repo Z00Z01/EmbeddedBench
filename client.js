@@ -99,6 +99,16 @@ window.__ModuleLoader__.load({
         if (session && session.baud) setBaud(session.baud)
       }, [session && session.alias])
 
+      // Host-side position survives DSH restarts (localStorage is per port).
+      useEffect(() => {
+        let alive = true
+        api('ui').then((value) => {
+          if (!alive || !value) return
+          if (value.pos && typeof value.pos.x === 'number' && typeof value.pos.y === 'number') setPos(value.pos)
+        }).catch(() => { /* fall back to the default corner */ })
+        return () => { alive = false }
+      }, [])
+
       // Drag from anywhere on the capsule / panel grip; a real move suppresses the tap.
       const beginDrag = (event, onTap) => {
         if (event.button !== 0) return
@@ -123,7 +133,10 @@ window.__ModuleLoader__.load({
           window.removeEventListener('pointerup', up)
           dragging.current = false
           if (moved) {
-            if (latest) { try { localStorage.setItem(POS_KEY, JSON.stringify(latest)) } catch { /* ignore */ } }
+            if (latest) {
+              try { localStorage.setItem(POS_KEY, JSON.stringify(latest)) } catch { /* ignore */ }
+              api('ui', { pos: latest }).catch(() => { /* host may be older */ })
+            }
           } else if (onTap) {
             onTap()
           }

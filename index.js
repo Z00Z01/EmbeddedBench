@@ -1373,6 +1373,22 @@ export function apply(ctx) {
               const timeoutMs = Math.min(Math.max(Number(payload.timeoutMs ?? 15000), 100), 120000)
               return reply(200, await waitFor(session, String(payload.pattern ?? ''), timeoutMs))
             }
+            if (url.pathname === '/bench/api/ui') {
+              const uiPath = path.join(spoolRoot, 'ui.json')
+              const readUi = () => {
+                try {
+                  const value = JSON.parse(readFileSync(uiPath, 'utf8'))
+                  return value && typeof value === 'object' ? value : {}
+                } catch { return {} }
+              }
+              if (req.method === 'POST') {
+                const payload = await readBody()
+                const next = { ...readUi(), ...payload, savedAt: new Date().toISOString() }
+                writeFileSync(uiPath, JSON.stringify(next))
+                return reply(200, next)
+              }
+              return reply(200, readUi())
+            }
             if (url.pathname === '/bench/api/close') {
               const payload = await readBody()
               const closed = []
