@@ -120,6 +120,13 @@
 - 守卫：`id:rk3588-console`（reset 为空）→ 报 `recipe "rk3588-console" declares no reset command`，不猜；`id:stlink` dry-run 显示 `openocd … -c "init; reset; exit"`（顺带修了 YAML 双引号 `\"` 反转义）。
 - 注意：`bench_devices` 的 toolchains 只报 PATH 里真实存在的工具（本机 python/adb/hdc）。
 
+## 多会话看板（v1.1）
+
+- 操作页改为多会话：顶部一行是会话标签页（状态点 + alias + 端口），每个会话独立缓冲；点标签切换终端视图，发送/等待/断开都作用于当前标签。
+- `/bench/api/state` 本就返回全部会话与各自 lines，页面按所选 alias 渲染；会话列表为空或所选 alias 消失时自动回落到第一个。
+- 实测：单串口下打开 `COM7` 标签显示「0 行 / 暂无匹配行」，状态行 `COM7 @ COM7 · open`；关闭 `rk3588` 再以 `COM7` 打开，接口返回 `{"closed":["rk3588"]}`、`{"alias":"COM7","status":"open","reopened":true}`。
+- 限制：本机只有一个 USB-UART，多标签的并行数据流未做双设备实测；逻辑上每个会话独立 spool/缓冲，互不共享。
+
 ## 下一轮
 
 1. `bench.yml` 适配器：VID/PID 自动匹配烧录/复位命令（ST-Link、esptool、rkdeveloptool）。

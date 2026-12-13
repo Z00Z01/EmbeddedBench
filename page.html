@@ -26,6 +26,10 @@
   .status { margin: 12px 0 8px; display: flex; gap: 16px; color: var(--dim); font-size: 12px; flex-wrap: wrap; }
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--dim); margin-right: 6px; vertical-align: middle; }
   .dot.open { background: var(--ok); } .dot.error { background: var(--err); } .dot.starting { background: var(--warn); }
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 8px; }
+  .tab { padding: 4px 10px; font-size: 12px; border-radius: 999px; background: #23262e; border: 1px solid var(--line); color: var(--dim); }
+  .tab.active { border-color: var(--accent); color: var(--text); background: #1f2a3d; }
+  .tab .dim { color: #5d6675; }
   pre.term { margin: 0; background: #0d0f13; border: 1px solid var(--line); border-radius: 8px; padding: 10px; height: 56vh; overflow: auto; white-space: pre-wrap; word-break: break-all; }
   pre.term .t { color: #5d6675; }
   .row { display: flex; gap: 8px; margin-top: 10px; }
@@ -56,10 +60,12 @@
     <span id="count">0 行</span>
   </div>
 
+  <div class="tabs" id="tabs"></div>
+
   <pre class="term" id="term"><div class="empty">未连接串口。选择端口后点「连接」，助手也能同时读到这些行。</div></pre>
 
   <div class="row">
-    <input id="text" class="grow" placeholder="发送到串口（回车发送，默认追加 \r\n）">
+    <input id="text" class="grow" placeholder="发送到当前会话（回车发送，默认追加 \r\n）">
     <button id="send" class="primary">发送</button>
     <button id="wait" title="等待某段输出出现，例如登录提示">等…</button>
   </div>
@@ -67,7 +73,9 @@
 
 <script>
 const $ = (id) => document.getElementById(id)
-let lastLines = 0
+let selected = ''
+let lastAlias = ''
+let lastTotal = -1
 let autoScroll = true
 
 $('term').addEventListener('scroll', () => {
@@ -75,7 +83,7 @@ $('term').addEventListener('scroll', () => {
   autoScroll = el.scrollTop + el.clientHeight >= el.scrollHeight - 8
 })
 
-function esc(s) { return s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])) }
+function esc(s) { return String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])) }
 function ts(t) { const d = new Date(t); return d.toLocaleTimeString('zh-CN', { hour12: false }) }
 
 async function api(path, body) {
@@ -107,26 +115,44 @@ async function refreshPorts(selectValue) {
   } catch (e) { $('msg').textContent = e.message; $('msg').className = 'err' }
 }
 
-function currentAlias() {
-  return $('ports').value || ''
+function selectedSession(state) {
+  return state.sessions.find((s) => s.alias === selected) ?? null
+}
+
+function renderTabs(sessions) {
+  const box = $('tabs')
+  box.innerHTML = ''
+  for (const s of sessions) {
+    const b = document.createElement('button')
+    const cls = s.status === 'open' ? 'open' : s.status === 'error' ? 'error' : 'starting'
+    b.className = 'tab' + (s.alias === selected ? ' active' : '')
+    b.innerHTML = '<span class="dot ' + cls + '"></span>' + esc(s.alias) + ' <span class="dim">' + esc(s.port) + '</span>'
+    b.onclick = () => { selected = s.alias; lastAlias = ''; lastTotal = -1; tick() }
+    box.appendChild(b)
+  }
 }
 
 async function tick() {
   $('clock').textContent = new Date().toLocaleTimeString('zh-CN', { hour12: false })
   try {
     const state = await api('/bench/api/state?lines=400')
-    const s = state.sessions[0]
-    const dot = $('dot')
-    if (!s) {
-      dot.className = 'dot'; $('conn').textContent = '未连接'; $('count').textContent = '0 行'
-      if (lastLines !== 0) { $('term').innerHTML = '<div class="empty">未连接串口。选择端口后点「连接」，助手也能同时读到这些行。</div>'; lastLines = 0 }
+    const sessions = state.sessions
+    if (sessions.length === 0) {
+      selected = ''
+      renderTabs([])
+      $('dot').className = 'dot'; $('conn').textContent = '未连接'; $('count').textContent = '0 行'
+      if (lastTotal !== 0) { $('term').innerHTML = '<div class="empty">未连接串口。选择端口后点「连接」，助手也能同时读到这些行。</div>'; lastTotal = 0; lastAlias = '' }
       return
     }
-    dot.className = 'dot ' + (s.status === 'open' ? 'open' : s.status === 'error' ? 'error' : 'starting')
+    if (!sessions.some((s) => s.alias === selected)) selected = sessions[0].alias
+    renderTabs(sessions)
+    const s = selectedSession(state)
+    const cls = s.status === 'open' ? 'open' : s.status === 'error' ? 'error' : 'starting'
+    $('dot').className = 'dot ' + cls
     $('conn').textContent = s.alias + ' @ ' + s.port + ' · ' + s.status + (s.error ? ' · ' + s.error : '')
     $('count').textContent = s.total + ' 行'
-    if (s.total === lastLines) return
-    lastLines = s.total
+    if (s.alias === lastAlias && s.total === lastTotal) return
+    lastAlias = s.alias; lastTotal = s.total
     const re = $('filter').value.trim() ? new RegExp($('filter').value, 'i') : null
     const rows = s.lines.filter((l) => !re || re.test(l.text))
     $('term').innerHTML = rows.map((l) => '<span class="t">' + ts(l.t) + '</span>  ' + esc(l.text)).join('\n') || '<div class="empty">暂无匹配行</div>'
@@ -136,36 +162,40 @@ async function tick() {
 
 $('refresh').onclick = () => refreshPorts()
 $('open').onclick = async () => {
-  const port = currentAlias()
+  const port = $('ports').value
   if (!port) return
   try {
     await api('/bench/api/open', { port, baud: Number($('baud').value) || 115200, alias: port })
-    $('msg').textContent = ''; lastLines = -1
+    selected = port; lastAlias = ''; lastTotal = -1
+    $('msg').textContent = ''; $('msg').className = 'hint'
+    tick()
   } catch (e) { $('msg').textContent = e.message; $('msg').className = 'err' }
 }
 $('close').onclick = async () => {
-  try { await api('/bench/api/close', {}); lastLines = 0 } catch (e) { $('msg').textContent = e.message; $('msg').className = 'err' }
+  if (!selected) return
+  try { await api('/bench/api/close', { alias: selected }); lastAlias = ''; lastTotal = -1 } catch (e) { $('msg').textContent = e.message; $('msg').className = 'err' }
 }
 $('send').onclick = async () => {
   const text = $('text').value
-  if (!text) return
+  if (!text || !selected) return
   try {
-    await api('/bench/api/send', { alias: currentAlias(), text })
+    await api('/bench/api/send', { alias: selected, text })
     $('text').value = ''
   } catch (e) { $('msg').textContent = e.message; $('msg').className = 'err' }
 }
 $('text').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('send').click() })
 $('wait').onclick = async () => {
+  if (!selected) return
   const pattern = prompt('等待输出的正则（例如 login: 或 Password:）', 'login:')
   if (!pattern) return
   const count = $('count')
   count.textContent = '等待 ' + pattern + ' …'
   try {
-    const r = await api('/bench/api/wait', { alias: currentAlias(), pattern, timeoutMs: 15000 })
+    const r = await api('/bench/api/wait', { alias: selected, pattern, timeoutMs: 15000 })
     count.textContent = r.matched ? '命中 ' + r.elapsedMs + ' ms：' + r.line.text : '超时 15 s'
   } catch (e) { count.textContent = e.message }
 }
-$('filter').addEventListener('input', () => { lastLines = -1 })
+$('filter').addEventListener('input', () => { lastTotal = -1 })
 
 refreshPorts().then(() => tick())
 setInterval(tick, 1000)
