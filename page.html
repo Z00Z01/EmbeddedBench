@@ -61,6 +61,7 @@
   <div class="row">
     <input id="text" class="grow" placeholder="发送到串口（回车发送，默认追加 \r\n）">
     <button id="send" class="primary">发送</button>
+    <button id="wait" title="等待某段输出出现，例如登录提示">等…</button>
   </div>
 </div>
 
@@ -154,6 +155,16 @@ $('send').onclick = async () => {
   } catch (e) { $('msg').textContent = e.message; $('msg').className = 'err' }
 }
 $('text').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('send').click() })
+$('wait').onclick = async () => {
+  const pattern = prompt('等待输出的正则（例如 login: 或 Password:）', 'login:')
+  if (!pattern) return
+  const count = $('count')
+  count.textContent = '等待 ' + pattern + ' …'
+  try {
+    const r = await api('/bench/api/wait', { alias: currentAlias(), pattern, timeoutMs: 15000 })
+    count.textContent = r.matched ? '命中 ' + r.elapsedMs + ' ms：' + r.line.text : '超时 15 s'
+  } catch (e) { count.textContent = e.message }
+}
 $('filter').addEventListener('input', () => { lastLines = -1 })
 
 refreshPorts().then(() => tick())

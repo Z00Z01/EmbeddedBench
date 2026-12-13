@@ -1066,7 +1066,18 @@ export function apply(ctx) {
             if (url.pathname === '/bench/api/send') {
               const payload = await readBody()
               const session = pick(payload.alias)
+              if (payload.hex) {
+                const cleaned = String(payload.hex).replace(/0x/gi, '').replace(/[\s,;:-]/g, '')
+                if (!/^[0-9a-fA-F]+$/.test(cleaned) || cleaned.length % 2 !== 0) return reply(400, { error: 'hex must be an even number of hex digits' })
+                return reply(200, queueBytes(session, Buffer.from(cleaned, 'hex')))
+              }
               return reply(200, queueWrite(session, payload.text, payload.appendNewline !== false))
+            }
+            if (url.pathname === '/bench/api/wait') {
+              const payload = await readBody()
+              const session = pick(payload.alias)
+              const timeoutMs = Math.min(Math.max(Number(payload.timeoutMs ?? 15000), 100), 120000)
+              return reply(200, await waitFor(session, String(payload.pattern ?? ''), timeoutMs))
             }
             if (url.pathname === '/bench/api/close') {
               const payload = await readBody()

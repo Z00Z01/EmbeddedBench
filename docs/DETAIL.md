@@ -106,6 +106,12 @@
 - 实测：`hex:"0d"` → 板端 login 提示被换行唤醒（尾随 2 行 → `elf2-buildroot login:`，13 ms 命中）。
 - 子进程本来就按字节写（`Write($bytes,0,len)`），所以二进制帧不会被 UTF-8 编码破坏。
 
+## 网页端等待与 hex（v0.9）
+
+- 操作页新增「等…」按钮：弹出正则输入（默认 `login:`），POST `/bench/api/wait`，结果回显在状态行（`命中 N ms：…` / `超时 15 s`）。
+- `/bench/api/send` 也支持 `hex` 字段；实测 API 发 `\r\n` → `bytes:2`，随后 wait `login:` 命中（缓冲命中 0 ms，行文本 `\relf2-buildroot login:`）。
+- 注意：插件热重载会清空会话与缓冲，重载后需重新 open；缓冲里已有的行才能 0 ms 命中。
+
 ## 下一轮
 
 1. `bench.yml` 适配器：VID/PID 自动匹配烧录/复位命令（ST-Link、esptool、rkdeveloptool）。
