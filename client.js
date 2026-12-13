@@ -280,7 +280,11 @@ window.__ModuleLoader__.load({
           style: { ...control, padding: '3px 6px' }, title: '刷新',
         }, '↻'),
         h('button', {
-          type: 'button', onClick: () => window.open('/bench/', '_blank', 'noopener'),
+          type: 'button',
+          onClick: () => {
+            api('browser', { url: location.origin + '/bench/' })
+              .catch(() => { try { window.open('/bench/', '_blank', 'noopener') } catch { /* ignored */ } })
+          },
           style: { ...control, marginLeft: 'auto' }, title: '完整工作台',
         }, '工作台')),
       h('div', { style: { color: muted, fontFamily: 'ui-monospace, Menlo, Consolas, monospace', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, last),

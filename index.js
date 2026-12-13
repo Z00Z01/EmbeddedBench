@@ -1411,6 +1411,18 @@ export function apply(ctx) {
               }
               return reply(200, readUi())
             }
+            if (url.pathname === '/bench/api/browser') {
+              if (req.method !== 'POST') return reply(405, { error: 'POST only' })
+              const payload = await readBody()
+              let target
+              try { target = new URL(String(payload.url ?? '')) } catch { return reply(400, { error: 'url must be absolute' }) }
+              if (!/^https?:$/.test(target.protocol) || !['127.0.0.1', 'localhost', '::1', '[::1]'].includes(target.hostname)) {
+                return reply(400, { error: 'only loopback http(s) urls can be opened' })
+              }
+              // The desktop shell blocks window.open(), so the page is handed to the system browser instead.
+              spawn('cmd', ['/c', 'start', '', target.href], { windowsHide: true, detached: true, stdio: 'ignore' }).unref()
+              return reply(200, { opened: target.href })
+            }
             if (url.pathname === '/bench/api/close') {
               const payload = await readBody()
               const closed = []
