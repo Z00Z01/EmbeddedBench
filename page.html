@@ -197,6 +197,9 @@ $('wait').onclick = async () => {
 }
 $('filter').addEventListener('input', () => { lastTotal = -1 })
 
+const initialAlias = new URLSearchParams(location.search).get('alias')
+if (initialAlias) selected = initialAlias
+
 refreshPorts().then(() => tick())
 setInterval(tick, 1000)
 setInterval(() => refreshPorts(), 5000)
