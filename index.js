@@ -545,7 +545,7 @@ export function apply(ctx) {
     for (const session of open) {
       if (present.has(session.port)) continue
       session.status = 'error'
-      session.error = `port ${session.port} disappeared (device unplugged); reopen with bench_serial_open`
+      session.error = `port ${session.port} disappeared (device unplugged)`
       try { session.child.kill() } catch { /* already gone */ }
       settleWaiters(session, session.error)
     }

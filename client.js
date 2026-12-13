@@ -130,6 +130,10 @@ window.__ModuleLoader__.load({
         || ''
       const session = sessions.find((item) => item.port === currentPort)
         || (sessions.length === 1 ? sessions[0] : null)
+      const portChoices = ports.slice()
+      if (session && !portChoices.some((item) => item.port === session.port)) {
+        portChoices.unshift({ port: session.port, type: session.status === 'error' ? '已移除' : '' })
+      }
       const open = Boolean(session && session.status === 'open')
       const status = session ? session.status : 'idle'
       const label = session
@@ -258,8 +262,8 @@ window.__ModuleLoader__.load({
           style: { ...field, maxWidth: 170, cursor: 'pointer', background: '#1c1c1e' },
           title: '串口',
         },
-        ports.length
-          ? ports.map((item) => h('option', { key: item.port, value: item.port }, item.port + (item.type ? ' · ' + item.type : '')))
+        portChoices.length
+          ? portChoices.map((item) => h('option', { key: item.port, value: item.port }, item.port + (item.type ? ' · ' + item.type : '')))
           : h('option', { value: '' }, '未发现串口')),
         h('input', {
           type: 'number', value: baud, disabled: open || busy, min: 300, max: 4000000,
