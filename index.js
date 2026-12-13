@@ -1235,11 +1235,12 @@ export function apply(ctx) {
     }
   })
 
-  // Operator page + JSON API. Optional: the host may run without the web carrier.
-  const web = ctx.get('webServer')
-  if (web) {
+  // Operator page + JSON API. Optional: the host may run without the web carrier,
+  // so wait for the service instead of reading it once at apply time.
+  ctx.inject(['webServer'], (webCtx) => {
+    const web = webCtx.webServer
     const pagePath = path.join(HERE, 'page.html')
-    ctx.effect(() => {
+    webCtx.effect(() => {
       const disposersWeb = []
       const json = (value, status = 200) => new Response(JSON.stringify(value), {
         status,
@@ -1334,7 +1335,7 @@ export function apply(ctx) {
         }
       }
     })
-  }
+  })
 }
 
 
