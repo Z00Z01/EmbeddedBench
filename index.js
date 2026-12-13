@@ -1372,6 +1372,18 @@ export function apply(ctx) {
           })
           const url = new URL(req.url ?? '/', 'http://localhost')
           try {
+            if (req.method === 'POST') {
+              // The API is anonymous on loopback, so keep other sites from driving the port through
+              // a no-cors POST: JSON bodies require a preflight this route never answers.
+              const type = String(req.headers['content-type'] ?? '')
+              if (!type.toLowerCase().startsWith('application/json')) {
+                return reply(415, { error: 'POST requires content-type application/json' })
+              }
+              const origin = String(req.headers.origin ?? '')
+              if (origin && origin !== 'dsh-app://app' && !/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(origin)) {
+                return reply(403, { error: 'cross-origin request rejected' })
+              }
+            }
             if (url.pathname === '/bench/api/state') {
               const count = Math.min(Math.max(Number(url.searchParams.get('lines') ?? 200), 1), 500)
               return reply(200, await state(count))
