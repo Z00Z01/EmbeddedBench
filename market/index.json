@@ -1,0 +1,69 @@
+{
+  "format": 1,
+  "title": {
+    "en": "Embedded Bench",
+    "zh": "Embedded Bench"
+  },
+  "description": {
+    "en": "Serial benches for DSH: ports, capture, resets, Modbus and flashing helpers.",
+    "zh": "给 DSH 的嵌入式工作台：串口、抓取、复位、Modbus 与烧录辅助。"
+  },
+  "metadata": {
+    "categories": {
+      "embedded": {
+        "title": {
+          "en": "Embedded",
+          "zh": "嵌入式"
+        }
+      }
+    },
+    "labels": {},
+    "sortKeys": {}
+  },
+  "plugins": [
+    {
+      "name": "dsh-embedded-bench",
+      "title": {
+        "en": "Embedded Bench",
+        "zh": "嵌入式工作台"
+      },
+      "description": {
+        "en": "Serial ports, capture and reset tools the agent and you share in one session.",
+        "zh": "串口、抓取与复位工具，Agent 和你共用同一套会话。"
+      },
+      "icon": "https://raw.githubusercontent.com/Z00Z01/EmbeddedBench/12787b25b13b641df039bc2618fc6b8ce3d142c5/icon.svg",
+      "author": "Z00Z01",
+      "homepage": "https://github.com/Z00Z01/EmbeddedBench#readme",
+      "repository": {
+        "url": "https://github.com/Z00Z01/EmbeddedBench"
+      },
+      "metadata": {
+        "category": "embedded",
+        "keywords": [
+          "serial",
+          "uart",
+          "modbus",
+          "embedded",
+          "esp32",
+          "stm32"
+        ],
+        "labels": [],
+        "sortKeys": {}
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1797159577,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/Z00Z01/EmbeddedBench.git",
+            "commit": "12787b25b13b641df039bc2618fc6b8ce3d142c5"
+          },
+          "engines": {
+            "dsh": ">=0.3.0-rc.1 <1.0.0"
+          }
+        }
+      ]
+    }
+  ]
+}
