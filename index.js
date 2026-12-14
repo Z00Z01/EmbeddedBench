@@ -536,10 +536,15 @@ export function apply(ctx) {
     throw new Error(`several sessions are open (${[...sessions.keys()].join(', ')}); pass alias`)
   }
 
-  const closeSession = (session) => {
+  const closeSession = (session, keepSpool = false) => {
     persistSession(session)
     try { session.child.kill() } catch { /* already gone */ }
     sessions.delete(session.alias)
+    // A tab the user closed must not come back on the next start. The spool is
+    // only kept on plugin dispose, so an app restart still restores closed tabs.
+    if (!keepSpool && session.spoolDir) {
+      try { rmSync(session.spoolDir, { recursive: true, force: true }) } catch { /* best effort */ }
+    }
   }
 
   // A dead adapter can leave the reader alive with a invalidated handle; the OS
@@ -1319,7 +1324,7 @@ export function apply(ctx) {
     })
 
     return () => {
-      for (const session of [...sessions.values()]) closeSession(session)
+      for (const session of [...sessions.values()]) closeSession(session, true)
       for (const dispose of disposers.splice(0)) {
         try { dispose() } catch { /* best effort */ }
       }
