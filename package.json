@@ -1,6 +1,6 @@
 {
   "name": "dsh-embedded-bench",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Serial ports, device snapshots and toolchain detection for embedded boards, in the DSH agent and a shared Web console.",
   "license": "MIT",
