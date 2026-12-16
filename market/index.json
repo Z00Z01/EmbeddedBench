@@ -62,6 +62,18 @@
           "engines": {
             "dsh": ">=0.3.0-rc.1 <1.0.0"
           }
+        },
+        {
+          "version": "0.1.1",
+          "publishTimestamp": 1797427953,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/Z00Z01/EmbeddedBench.git",
+            "commit": "7cebc56a2b82063db4689659b83d669be815ff9b"
+          },
+          "engines": {
+            "dsh": ">=0.3.0-rc.1 <1.0.0"
+          }
         }
       ]
     }
